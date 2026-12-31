@@ -254,7 +254,7 @@
   function photoSrcFor(f) {
     if (!f) return '';
     if (isAndroid) return f.file_name ? ('/media/photo/' + f.file_name) : '';
-    return f.photo_url || '';
+    return f.photo_url || f.thumb_url || '';
   }
 
   function photoThumbSrcFor(f) {
@@ -361,7 +361,7 @@
       <div class="bird-card" onclick="openBird(${b.id})">
         <div class="bird-thumb-wrap">
           ${thumb
-            ? `<img src="${esc(thumb)}" alt="" loading="lazy" />`
+            ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.onerror=null;this.src='img/logo-emblema.png';this.classList.add('bird-thumb-placeholder');" />`
             : `<img src="img/logo-emblema.png" alt="" class="bird-thumb-placeholder" />`}
           ${(b.photo_count || 0) > 0 ? `<span class="photo-count-badge">📷 ${b.photo_count}</span>` : ''}
         </div>
@@ -771,18 +771,54 @@
     $('fichaPhotoCount').textContent = fotos.length === 1 ? '1 foto' : `${fotos.length} fotos`;
     const primary = fotos.find((f) => f.is_primary) || fotos[0] || null;
     const mainBox = $('fichaMainPhotoBox');
+    mainBox.innerHTML = '';
     if (primary) {
-      mainBox.innerHTML = `<img src="${esc(photoSrcFor(primary))}" alt="Foto principal" />`;
+      const pSrc = photoSrcFor(primary);
+      if (pSrc) {
+        const img = document.createElement('img');
+        img.alt = 'Foto principal';
+        img.onerror = function () {
+          mainBox.innerHTML = '<span class="ph-broken">⚠️ Erro na imagem<br>Toque para gerenciar</span>';
+        };
+        img.src = pSrc;
+        mainBox.appendChild(img);
+      } else {
+        mainBox.innerHTML = '<span class="ph-broken">⚠️ Erro na imagem<br>Toque para gerenciar</span>';
+      }
     } else {
       mainBox.innerHTML = '<span class="ph-empty">📷 Sem foto principal</span>';
     }
+
     const strip = $('fichaPhotoStrip');
-    strip.innerHTML = fotos.map((f) => `
-      <div class="photo-thumb-item ${f.is_primary ? 'primary' : ''}" onclick="openPhotoLightbox(${f.id})">
-        <img src="${esc(photoThumbSrcFor(f))}" alt="Foto" />
-        ${f.is_primary ? '<span class="photo-star">★</span>' : ''}
-      </div>
-    `).join('');
+    strip.innerHTML = '';
+    fotos.forEach((f) => {
+      const item = document.createElement('div');
+      item.className = 'photo-thumb-item' + (f.is_primary ? ' primary' : '');
+      item.onclick = () => window.openPhotoLightbox(f.id);
+
+      const tSrc = photoThumbSrcFor(f);
+      if (tSrc) {
+        const img = document.createElement('img');
+        img.alt = 'Foto';
+        img.onerror = function () {
+          item.innerHTML = '<span class="ph-broken">⚠️</span>' + (f.is_primary ? '<span class="photo-star">★</span>' : '');
+        };
+        img.src = tSrc;
+        item.appendChild(img);
+      } else {
+        const sp = document.createElement('span');
+        sp.className = 'ph-broken';
+        sp.textContent = '⚠️';
+        item.appendChild(sp);
+      }
+      if (f.is_primary) {
+        const star = document.createElement('span');
+        star.className = 'photo-star';
+        star.textContent = '★';
+        item.appendChild(star);
+      }
+      strip.appendChild(item);
+    });
   }
 
   async function ensureSavedForPhoto() {
@@ -1836,25 +1872,32 @@
 
     // Web/iOS file inputs for camera, gallery, backup restore
     const handlePhotoInput = async (e) => {
-      const files = e.target.files;
-      if (!files || !files.length || !pendingWebPhotoAction) return;
+      const pickedFiles = Array.from((e && e.target && e.target.files) || []);
+      if (!pickedFiles.length) return;
       try {
-        let targetBirdId = pendingWebPhotoAction;
+        let targetBirdId = pendingWebPhotoAction || (ficha.id > 0 ? ficha.id : 'unsaved');
         if (targetBirdId === 'unsaved' || !Number(targetBirdId)) {
           targetBirdId = await ensureSavedForPhoto();
           if (!targetBirdId) return;
         }
         showProgress(40, 'Otimizando e salvando foto...');
-        const list = await window.StudIosAdapter.addPhotoFiles(targetBirdId, files);
+        const list = await window.StudIosAdapter.addPhotoFiles(targetBirdId, pickedFiles);
         hideProgress();
-        ficha.fotos = list;
+        ficha.fotos = Array.isArray(list) ? list : [];
         renderFichaPhotos();
-        toast(files.length > 1 ? `${files.length} fotos adicionadas!` : 'Foto adicionada com sucesso!');
+        if (list && list._warning) {
+          toast(list._warning, 4500);
+        } else if (ficha.fotos.length > 0) {
+          toast(pickedFiles.length > 1 ? `${pickedFiles.length} fotos adicionadas!` : 'Foto adicionada com sucesso!');
+        } else {
+          toast('Não foi possível exibir a foto selecionada. Tente outro arquivo JPG/PNG.', 4500);
+        }
       } catch (err) {
         hideProgress();
-        toast('Erro ao salvar foto: ' + (err.message || err), 4200);
+        toast('Erro ao salvar foto: ' + (err.message || err), 4500);
       } finally {
         pendingWebPhotoAction = null;
+        if (e && e.target) e.target.value = '';
       }
     };
     $('webCameraInput').addEventListener('change', handlePhotoInput);
@@ -1965,10 +2008,10 @@
     bindEvents();
     setupPullToRefresh();
 
-    // Register Service Worker with active update check (Network-First v1.4.0)
+    // Register Service Worker with active update check (Network-First v1.5.0)
     if (!isAndroid && !isIosNative && 'serviceWorker' in navigator &&
         (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=1.4.0').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=1.5.0').then((reg) => {
         _swReg = reg;
         reg.update().catch(() => {});
       }).catch(() => {});

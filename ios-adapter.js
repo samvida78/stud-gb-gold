@@ -68,12 +68,24 @@
     return reqToPromise(tx.objectStore(storeName).getAll());
   }
 
+  function isValidBlob(b) {
+    return typeof Blob !== 'undefined' && b instanceof Blob && b.size > 0;
+  }
+
+  function isValidImageDataUrl(u) {
+    return typeof u === 'string' && /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]{80,}$/i.test(u);
+  }
+
   function cacheBlobUrl(key, blob) {
-    if (!blob) return '';
+    if (!isValidBlob(blob)) return '';
     if (_blobUrls.has(key)) return _blobUrls.get(key);
-    const url = URL.createObjectURL(blob);
-    _blobUrls.set(key, url);
-    return url;
+    try {
+      const url = URL.createObjectURL(blob);
+      _blobUrls.set(key, url);
+      return url;
+    } catch (_e) {
+      return '';
+    }
   }
 
   function formatCodigo(prefix, seq) {
@@ -124,21 +136,21 @@
 
   function recordPhotoUrl(f) {
     if (!f) return '';
-    if (f.data_url) return f.data_url;
+    if (isValidImageDataUrl(f.data_url)) return f.data_url;
     return cacheBlobUrl('p_' + f.id, f.blob);
   }
 
   function recordThumbUrl(f) {
     if (!f) return '';
-    if (f.thumb_url) return f.thumb_url;
-    if (f.data_url) return f.data_url;
+    if (isValidImageDataUrl(f.thumb_url)) return f.thumb_url;
+    if (isValidImageDataUrl(f.data_url)) return f.data_url;
     return cacheBlobUrl('t_' + f.id, f.thumb_blob || f.blob);
   }
 
   function recordToBlob(f) {
     if (!f) return null;
-    if (f.blob) return f.blob;
-    if (f.data_url) {
+    if (isValidBlob(f.blob)) return f.blob;
+    if (isValidImageDataUrl(f.data_url)) {
       const parts = String(f.data_url).split(',');
       if (parts.length === 2) {
         const mimeMatch = /data:([^;]+);/.exec(parts[0]);
@@ -149,20 +161,78 @@
   }
 
   async function getPhotosForBird(db, birdId) {
+    const bid = Number(birdId);
     const tx = db.transaction('fotos', 'readonly');
     const idx = tx.objectStore('fotos').index('bird_id');
-    const arr = await reqToPromise(idx.getAll(Number(birdId)));
-    arr.sort((a, b) => (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0) || a.id - b.id);
-    return arr.map((f) => ({
-      id: f.id,
-      file_name: String(f.id),
-      thumb_name: 't_' + f.id,
-      caption: f.caption || '',
-      is_primary: !!f.is_primary,
-      created_at: f.created_at || 0,
-      photo_url: recordPhotoUrl(f),
-      thumb_url: recordThumbUrl(f)
-    }));
+    const rawArr = await reqToPromise(idx.getAll(bid));
+    rawArr.sort((a, b) => (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0) || a.id - b.id);
+
+    const healthy = [];
+    const deadIds = [];
+    let healedAny = false;
+
+    for (const f of rawArr) {
+      let hasMain = isValidImageDataUrl(f.data_url);
+      let hasThumb = isValidImageDataUrl(f.thumb_url);
+
+      // Self-heal legacy v1.2.0 Blob records into persistent Data URLs
+      if (!hasMain && !hasThumb && isValidBlob(f.blob)) {
+        try {
+          const conv = await processPhotoFileToDataUrls(f.blob);
+          f.data_url = conv.mainDataUrl;
+          f.thumb_url = conv.thumbDataUrl;
+          delete f.blob;
+          delete f.thumb_blob;
+          const uTx = db.transaction('fotos', 'readwrite');
+          uTx.objectStore('fotos').put(f);
+          await txDone(uTx);
+          hasMain = isValidImageDataUrl(f.data_url);
+          hasThumb = isValidImageDataUrl(f.thumb_url);
+          healedAny = true;
+        } catch (_e) {
+          // Will be treated as unrenderable below
+        }
+      }
+
+      if (!hasMain && !hasThumb) {
+        deadIds.push(f.id);
+        continue;
+      }
+
+      // If only one of data_url/thumb_url is valid, mirror it safely
+      if (!hasMain && hasThumb) {
+        f.data_url = f.thumb_url;
+      } else if (hasMain && !hasThumb) {
+        f.thumb_url = f.data_url;
+      }
+
+      healthy.push({
+        id: f.id,
+        file_name: String(f.id),
+        thumb_name: 't_' + f.id,
+        caption: f.caption || '',
+        is_primary: !!f.is_primary,
+        created_at: f.created_at || 0,
+        photo_url: recordPhotoUrl(f),
+        thumb_url: recordThumbUrl(f)
+      });
+    }
+
+    if (deadIds.length > 0) {
+      const dTx = db.transaction('fotos', 'readwrite');
+      const dSt = dTx.objectStore('fotos');
+      deadIds.forEach((did) => dSt.delete(did));
+      await txDone(dTx);
+      await syncBirdPhotosMeta(db, bid);
+    } else if (healedAny) {
+      await syncBirdPhotosMeta(db, bid);
+    }
+
+    if (healthy.length > 0 && !healthy.some((x) => x.is_primary)) {
+      healthy[0].is_primary = true;
+    }
+
+    return healthy;
   }
 
   function applyFilter(list, filter) {
@@ -203,14 +273,36 @@
     const out = [];
     for (const b of items) {
       let thumbUrl = '';
-      if (b.primary_photo_id) {
-        const f = await reqToPromise(db.transaction('fotos', 'readonly').objectStore('fotos').get(b.primary_photo_id));
+      let primaryPhotoId = b.primary_photo_id || null;
+      let photoCount = b.photo_count || 0;
+
+      if (primaryPhotoId) {
+        const f = await reqToPromise(db.transaction('fotos', 'readonly').objectStore('fotos').get(primaryPhotoId));
         if (f) thumbUrl = recordThumbUrl(f);
+      }
+      if (!thumbUrl) {
+        const arr = await reqToPromise(db.transaction('fotos', 'readonly').objectStore('fotos').index('bird_id').getAll(Number(b.id)));
+        arr.sort((a, c) => (c.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0) || a.id - c.id);
+        let validCount = 0;
+        for (const f of arr) {
+          const cand = recordThumbUrl(f);
+          if (cand) {
+            validCount++;
+            if (!thumbUrl) {
+              thumbUrl = cand;
+              primaryPhotoId = f.id;
+            }
+          }
+        }
+        if (arr.length > 0 || photoCount > 0) {
+          photoCount = validCount;
+        }
       }
       out.push(Object.assign({}, b, {
         situacao: b.situacao || 'Plantel',
+        photo_count: photoCount,
         thumb_url: thumbUrl,
-        primary_thumb: thumbUrl ? String(b.primary_photo_id) : ''
+        primary_thumb: thumbUrl ? String(primaryPhotoId || '') : ''
       }));
     }
     return out;
@@ -532,6 +624,32 @@
     });
   }
 
+  function verifyRenderableDataUrl(dataUrl) {
+    return new Promise((resolve) => {
+      if (!isValidImageDataUrl(dataUrl)) return resolve(false);
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) { settled = true; resolve(false); }
+      }, 8000);
+      const img = new Image();
+      img.onload = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve((img.naturalWidth || img.width || 0) > 0 && (img.naturalHeight || img.height || 0) > 0);
+        }
+      };
+      img.onerror = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(false);
+        }
+      };
+      img.src = dataUrl;
+    });
+  }
+
   function drawScaledToCanvas(source, origW, origH, maxSide) {
     let w = origW || 1;
     let h = origH || 1;
@@ -545,47 +663,95 @@
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D indisponível.');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
     ctx.drawImage(source, 0, 0, w, h);
     return canvas;
   }
 
+  async function encodeSourceWithFallback(source, origW, origH) {
+    if (!origW || !origH || origW <= 0 || origH <= 0) return null;
+    const sides = [1280, 960, 720];
+    for (const maxSide of sides) {
+      try {
+        const mainCanvas = drawScaledToCanvas(source, origW, origH, maxSide);
+        const thumbCanvas = drawScaledToCanvas(mainCanvas, mainCanvas.width, mainCanvas.height, 320);
+        const mainDataUrl = mainCanvas.toDataURL('image/jpeg', 0.82);
+        const thumbDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.74);
+        mainCanvas.width = 0; mainCanvas.height = 0;
+        thumbCanvas.width = 0; thumbCanvas.height = 0;
+        if (isValidImageDataUrl(mainDataUrl) && isValidImageDataUrl(thumbDataUrl)) {
+          const ok = await verifyRenderableDataUrl(mainDataUrl);
+          if (ok) return { mainDataUrl, thumbDataUrl };
+        }
+      } catch (_e) {
+        // Try smaller canvas dimensions
+      }
+    }
+    return null;
+  }
+
   async function processPhotoFileToDataUrls(file) {
-    // 1. Try createImageBitmap (handles EXIF orientation & high-res photos cleanly)
+    if (!file || (typeof file.size === 'number' && file.size <= 0)) {
+      throw new Error('Arquivo de imagem vazio.');
+    }
+
+    // Reject explicitly unsupported formats early if browser can't decode them
+    const fileType = String(file.type || '').toLowerCase();
+
+    // 1. Preferred on mobile: ObjectURL + <img> (lowest RAM, native EXIF orientation)
+    let objUrl = '';
+    try {
+      objUrl = URL.createObjectURL(file);
+      const img = await loadImageFromSrc(objUrl);
+      const encoded = await encodeSourceWithFallback(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+      if (encoded) return encoded;
+    } catch (_e) {
+      // Try next decoder
+    } finally {
+      if (objUrl) {
+        try { URL.revokeObjectURL(objUrl); } catch (_r) {}
+      }
+    }
+
+    // 2. createImageBitmap fallback
     if (typeof createImageBitmap === 'function') {
       let bmp = null;
       try {
         bmp = await createImageBitmap(file);
-        const mainCanvas = drawScaledToCanvas(bmp, bmp.width, bmp.height, 1280);
-        const thumbCanvas = drawScaledToCanvas(mainCanvas, mainCanvas.width, mainCanvas.height, 320);
-        const mainDataUrl = mainCanvas.toDataURL('image/jpeg', 0.80);
-        const thumbDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.72);
-        return { mainDataUrl, thumbDataUrl };
-      } catch (e) {
-        // Fallback below
+        const encoded = await encodeSourceWithFallback(bmp, bmp.width, bmp.height);
+        if (encoded) return encoded;
+      } catch (_e) {
+        // Try next decoder
       } finally {
         if (bmp && typeof bmp.close === 'function') {
-          try { bmp.close(); } catch (e2) {}
+          try { bmp.close(); } catch (_c) {}
         }
       }
     }
 
-    // 2. Fallback via FileReader -> Image -> Canvas (universal on iOS Safari & older WebViews)
-    const rawDataUrl = await readFileAsDataUrl(file);
+    // 3. FileReader -> Image -> Canvas fallback
+    let rawDataUrl = '';
     try {
+      rawDataUrl = await readFileAsDataUrl(file);
       const img = await loadImageFromSrc(rawDataUrl);
-      const mainCanvas = drawScaledToCanvas(img, img.naturalWidth || img.width, img.naturalHeight || img.height, 1280);
-      const thumbCanvas = drawScaledToCanvas(mainCanvas, mainCanvas.width, mainCanvas.height, 320);
-      return {
-        mainDataUrl: mainCanvas.toDataURL('image/jpeg', 0.80),
-        thumbDataUrl: thumbCanvas.toDataURL('image/jpeg', 0.72)
-      };
-    } catch (err) {
-      // 3. Last-resort fallback for unusual formats if small enough (<= 4MB)
-      if (file.size && file.size <= 4 * 1024 * 1024 && rawDataUrl.startsWith('data:image/')) {
+      const encoded = await encodeSourceWithFallback(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+      if (encoded) return encoded;
+    } catch (_e) {
+      // Fall through to strict safe pass-through check
+    }
+
+    // 4. Safe pass-through ONLY if format is browser-renderable (never HEIC/HEIF/RAW/"data:,")
+    const isHeic = /heic|heif/.test(fileType) || /^data:image\/(heic|heif)/i.test(rawDataUrl);
+    if (!isHeic && file.size <= 3 * 1024 * 1024 && isValidImageDataUrl(rawDataUrl)) {
+      const renderable = await verifyRenderableDataUrl(rawDataUrl);
+      if (renderable) {
         return { mainDataUrl: rawDataUrl, thumbDataUrl: rawDataUrl };
       }
-      throw new Error('Não foi possível processar esta imagem. Tente tirar a foto novamente ou usar JPEG/PNG.');
     }
+
+    throw new Error('Não foi possível carregar esta imagem (formato não suportado pelo navegador, como HEIC/RAW, ou arquivo corrompido). Use JPG/PNG ou tire uma foto pela câmera.');
   }
 
   async function addPhotoFiles(birdId, fileList) {
@@ -596,23 +762,41 @@
     if (!files.length) return getPhotosForBird(db, bid);
     const existing = await getPhotosForBird(db, bid);
     let makePrimary = existing.length === 0;
+    let added = 0;
+    let lastErr = null;
 
     for (const file of files) {
-      const { mainDataUrl, thumbDataUrl } = await processPhotoFileToDataUrls(file);
-      const tx = db.transaction('fotos', 'readwrite');
-      tx.objectStore('fotos').add({
-        bird_id: bid,
-        data_url: mainDataUrl,
-        thumb_url: thumbDataUrl,
-        caption: '',
-        is_primary: makePrimary,
-        created_at: Date.now()
-      });
-      await txDone(tx);
-      makePrimary = false;
+      try {
+        const { mainDataUrl, thumbDataUrl } = await processPhotoFileToDataUrls(file);
+        if (!isValidImageDataUrl(mainDataUrl) || !isValidImageDataUrl(thumbDataUrl)) {
+          throw new Error('Falha ao validar a imagem gerada.');
+        }
+        const tx = db.transaction('fotos', 'readwrite');
+        tx.objectStore('fotos').add({
+          bird_id: bid,
+          data_url: mainDataUrl,
+          thumb_url: thumbDataUrl,
+          caption: '',
+          is_primary: makePrimary,
+          created_at: Date.now()
+        });
+        await txDone(tx);
+        makePrimary = false;
+        added++;
+      } catch (err) {
+        lastErr = err;
+      }
     }
     await syncBirdPhotosMeta(db, bid);
-    return getPhotosForBird(db, bid);
+    if (added === 0 && lastErr) {
+      throw lastErr;
+    }
+    const list = await getPhotosForBird(db, bid);
+    if (added > 0 && lastErr) {
+      // Partial success: attach warning info via array property without breaking callers
+      list._warning = 'Alguma foto não pôde ser adicionada: ' + (lastErr.message || lastErr);
+    }
+    return list;
   }
 
   async function setPrimaryPhoto(birdId, photoId) {
@@ -1319,7 +1503,7 @@
     }
     const payload = {
       app: 'Stud GB Gold',
-      version: '1.4.0',
+      version: '1.5.0',
       exportedAt: new Date().toISOString(),
       settings,
       birds,

@@ -1779,4 +1779,24 @@ body.auth-locked .fab {
 .log-badge.ev-PERFIL_ALTERADO,
 .log-badge.ev-SENHA_REDEFINIDA { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
 
+/* ==================== Photo Upload & Broken Fallback (v1.5.0) ==================== */
+.sr-file-input {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0.01;
+  pointer-events: none;
+}
+
+.ph-broken {
+  color: #fca5a5;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-align: center;
+  padding: 6px;
+  line-height: 1.25;
+}
+
 
