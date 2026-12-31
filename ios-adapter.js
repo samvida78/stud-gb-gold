@@ -7,7 +7,7 @@
   'use strict';
 
   const DB_NAME = 'StudGBGoldDB';
-  const DB_VER = 2;
+  const DB_VER = 3;
   const SITUACOES = ['Plantel', 'Venda', 'Empréstimo', 'Transferência', 'Óbito'];
 
   let _dbPromise = null;
@@ -1236,10 +1236,11 @@
     }
     const payload = {
       app: 'Stud GB Gold',
-      version: '1.0.0',
+      version: '1.2.0',
       exportedAt: new Date().toISOString(),
       settings,
       birds,
+      users: await getAllStore(db, 'users'),
       fotos: fotosOut
     };
     const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
@@ -1254,11 +1255,15 @@
       throw new Error('Arquivo de backup JSON inválido.');
     }
     const db = await openDb();
-    const tx = db.transaction(['birds', 'fotos', 'settings'], 'readwrite');
+    const tx = db.transaction(['birds', 'fotos', 'settings', 'users'], 'readwrite');
     tx.objectStore('birds').clear();
     tx.objectStore('fotos').clear();
     if (data.settings) {
       Object.keys(data.settings).forEach((k) => tx.objectStore('settings').put({ key: k, value: String(data.settings[k]) }));
+    }
+    if (Array.isArray(data.users) && data.users.length > 0) {
+      tx.objectStore('users').clear();
+      for (const u of data.users) tx.objectStore('users').put(u);
     }
     for (const b of data.birds) tx.objectStore('birds').put(b);
     if (Array.isArray(data.fotos)) {
@@ -1424,16 +1429,157 @@
     return row ? digitsOnly(row.value) : '';
   }
 
+  const INITIAL_PLANTEL_29 = [
+    ['GBG-00001', '802', 'Macho', '2026-10-21', 'Carijó', '22373', ''],
+    ['GBG-00002', '803', 'Macho', '2026-10-21', 'Mucambo', '22611', ''],
+    ['GBG-00003', '805', 'Fêmea', '2026-10-21', 'Batoque Quebrado', '22381', ''],
+    ['GBG-00004', '808', 'Fêmea', '2026-10-21', 'Mucambo', '22611', ''],
+    ['GBG-00005', '813', 'Macho', '2026-10-21', 'Irmão do Argo', 'Alan B - Olho de Tigre', ''],
+    ['GBG-00006', '814', 'Macho', '2026-10-21', 'Batoque Quebrado', '22556', ''],
+    ['GBG-00007', '815', 'Fêmea', '2026-10-21', 'Batoque Quebrado', '22381', ''],
+    ['GBG-00008', '826', 'Macho', '2026-10-21', 'Batoque Quebrado', '22556', ''],
+    ['GBG-00009', '827', 'Fêmea', '2026-10-21', 'Carijó', 'Bobo Olho de Tigre', ''],
+    ['GBG-00010', '828', 'Fêmea', '2026-10-21', 'Pedalador', '22011', ''],
+    ['GBG-00011', '835', 'Fêmea', '2026-10-21', 'Carijó', 'Bobo Olho de Tigre', ''],
+    ['GBG-00012', '840', 'Macho', '2026-10-27', 'Pedalador', '1468', ''],
+    ['GBG-00013', '843', 'Fêmea', '2026-10-21', 'Carijó x Calango', 'Ñ', ''],
+    ['GBG-00014', '844', 'Fêmea', '2026-10-21', 'Pedalador', '606', ''],
+    ['GBG-00015', '847', 'Fêmea', '2026-10-21', 'Batoque Quebrado', '22381', ''],
+    ['GBG-00016', '850', 'Macho', '2026-10-21', 'Mucambo', '22611', ''],
+    ['GBG-00017', '852', 'Fêmea', '2026-10-21', 'Pedalador', '22011', ''],
+    ['GBG-00018', '855', 'Macho', '2026-10-21', 'Irmão do Argo', '22373', ''],
+    ['GBG-00019', '856', 'Fêmea', '2026-10-21', 'Carijó', 'Bobo Olho de Tigre', ''],
+    ['GBG-00020', '857', 'Macho', '2026-10-21', 'Carijó Irmão do Argo', '22373', ''],
+    ['GBG-00021', '868', 'Macho', '2026-10-21', 'Carijó', 'Bobo Olho de Tigre', 'Conferir sexo na ficha física (marcação em Macho/Fêmea)'],
+    ['GBG-00022', '871', 'Macho', '2026-10-21', 'Mucambo', '22611', ''],
+    ['GBG-00023', '876', 'Macho', '2026-10-21', 'Mucambo', '22611', ''],
+    ['GBG-00024', '877', 'Fêmea', '2026-10-21', 'Batoque Quebrado', '22381', ''],
+    ['GBG-00025', '882', 'Macho', '2026-10-21', 'Batoque Quebrado', '22381', ''],
+    ['GBG-00026', '897', 'Macho', '2026-10-21', 'Carijó', 'Bobo Olho de Tigre', ''],
+    ['GBG-00027', '898', 'Fêmea', '2026-10-21', 'Mucambo', '22611', ''],
+    ['GBG-00028', '899', 'Fêmea', '2026-10-21', 'Batoque Quebrado', '22556', ''],
+    ['GBG-00029', '900', 'Macho', '2026-10-21', 'Pedalador', '22011', '']
+  ];
+
+  async function ensureInitialPlantelSeed(db) {
+    const flag = await reqToPromise(db.transaction('settings', 'readonly').objectStore('settings').get('seed_lote_29_v120_done'));
+    if (flag && flag.value === '1') return;
+
+    const existingBirds = await getAllStore(db, 'birds');
+    const existingAnilhas = new Set(existingBirds.map((b) => str(b.anilha_dedo)));
+    const curSettings = await getSettings();
+    const now = Date.now();
+
+    const tx = db.transaction(['birds', 'settings'], 'readwrite');
+    const bs = tx.objectStore('birds');
+    const ss = tx.objectStore('settings');
+
+    for (let i = 0; i < INITIAL_PLANTEL_29.length; i++) {
+      const [codigo, anilha, sexo, nasc, pai, mae, obs] = INITIAL_PLANTEL_29[i];
+      if (existingAnilhas.has(anilha)) continue;
+      bs.add({
+        codigo_ind: codigo,
+        nome: '',
+        raca_linhagem: 'Galo Mura',
+        sexo,
+        nascimento: nasc,
+        anilha_dedo: anilha,
+        postura_eclosao: '',
+        cor_plumagem: '',
+        pai_id: null,
+        pai_nome: pai,
+        avo_pat_m: '',
+        avo_pat_f: '',
+        mae_id: null,
+        mae_nome: mae,
+        avo_mat_m: '',
+        avo_mat_f: '',
+        situacao: 'Plantel',
+        mov_data: '',
+        destino_comprador: '',
+        assinatura_resp: 'Alan',
+        observacoes: obs,
+        sanitario: [],
+        pesagens: [],
+        photo_count: 0,
+        primary_photo_id: null,
+        created_at: now + i,
+        updated_at: now + i
+      });
+    }
+
+    if ((parseInt(curSettings.next_seq, 10) || 1) < 30) {
+      ss.put({ key: 'next_seq', value: '30' });
+    }
+    if (!curSettings.default_responsavel) {
+      ss.put({ key: 'default_responsavel', value: 'Alan' });
+    }
+    ss.put({ key: 'seed_lote_29_v120_done', value: '1' });
+    await txDone(tx);
+  }
+
+  async function normalizeUsersMigration(db) {
+    const users = await getAllStore(db, 'users');
+    if (!users.length) return users;
+    const hasMaster = users.some((u) => u.role === 'MASTER');
+    let changed = false;
+    users.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+    users.forEach((u, idx) => {
+      if (!u.role) {
+        u.role = (!hasMaster && idx === 0) ? 'MASTER' : 'OPERADOR';
+        changed = true;
+      }
+      if (typeof u.active !== 'boolean') {
+        u.active = true;
+        changed = true;
+      }
+    });
+    if (!hasMaster && users.length > 0) {
+      users[0].role = 'MASTER';
+      users[0].active = true;
+      changed = true;
+    }
+    if (changed) {
+      const tx = db.transaction('users', 'readwrite');
+      const st = tx.objectStore('users');
+      users.forEach((u) => st.put(u));
+      await txDone(tx);
+    }
+    return users;
+  }
+
+  function normalizeManagedRole(role) {
+    const r = String(role || 'OPERADOR').trim().toUpperCase();
+    if (r === 'GERENTE' || r === 'OPERADOR' || r === 'VISUALIZADOR') return r;
+    throw new Error('Perfil inválido. Escolha Gerente, Operador ou Visualizador.');
+  }
+
+  async function assertIsMaster(db, masterCpf) {
+    const cpf = digitsOnly(masterCpf);
+    const u = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(cpf));
+    if (!u || u.role !== 'MASTER' || u.active === false) {
+      throw new Error('Somente o Administrador Master (Alan) pode gerenciar usuários.');
+    }
+    return u;
+  }
+
   async function getAuthStatus() {
     const db = await openDb();
-    const users = await getAllStore(db, 'users');
+    await ensureInitialPlantelSeed(db);
+    const users = await normalizeUsersMigration(db);
+    const hasMaster = users.some((u) => u.role === 'MASTER');
     const activeCpf = await getActiveUserCpf();
-    const found = activeCpf ? users.find((u) => u.cpf === activeCpf) : null;
+    const found = activeCpf ? users.find((u) => u.cpf === activeCpf && u.active !== false) : null;
+    if (activeCpf && !found) await setActiveUserCpf('');
     return {
       hasUsers: users.length > 0,
+      hasMaster,
       userCount: users.length,
       loggedIn: !!found,
-      user: found ? { id: found.cpf, cpf: found.cpf, cpfFormatted: formatCpf(found.cpf), nome: found.nome } : null
+      user: found ? {
+        id: found.cpf, cpf: found.cpf, cpfFormatted: formatCpf(found.cpf),
+        nome: found.nome, role: found.role || 'OPERADOR', active: found.active !== false
+      } : null
     };
   }
 
@@ -1446,19 +1592,24 @@
     if (pwdErr) return { ok: false, error: pwdErr };
 
     const db = await openDb();
-    const existing = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(cpf));
-    if (existing) return { ok: false, error: 'Este CPF já possui cadastro neste aparelho. Use a aba Entrar.' };
+    const users = await normalizeUsersMigration(db);
+    if (users.length > 0) {
+      return { ok: false, error: 'Cadastro público desativado. Somente o Administrador Master (Alan) pode cadastrar usuários.' };
+    }
 
     const salt = randomSaltHex();
     const hash = await hashPasswordSalted(password, salt);
     const now = Date.now();
     const tx = db.transaction(['users', 'settings'], 'readwrite');
-    tx.objectStore('users').put({ cpf, nome: cleanName, password_hash: hash, password_salt: salt, created_at: now, last_login_at: now });
+    tx.objectStore('users').put({
+      cpf, nome: cleanName, password_hash: hash, password_salt: salt,
+      role: 'MASTER', active: true, created_by: 'SETUP', created_at: now, last_login_at: now
+    });
     tx.objectStore('settings').put({ key: 'active_user_cpf', value: keepLoggedIn !== false ? cpf : '' });
     await txDone(tx);
     const s = await getSettings();
     if (!s.default_responsavel) await saveSettings(Object.assign({}, s, { default_responsavel: cleanName }));
-    return { ok: true, user: { id: cpf, cpf, cpfFormatted: formatCpf(cpf), nome: cleanName } };
+    return { ok: true, user: { id: cpf, cpf, cpfFormatted: formatCpf(cpf), nome: cleanName, role: 'MASTER', active: true } };
   }
 
   async function loginUser({ cpf: rawCpf, password, keepLoggedIn }) {
@@ -1467,8 +1618,10 @@
     if (!password) return { ok: false, error: 'Informe sua senha.' };
 
     const db = await openDb();
+    await normalizeUsersMigration(db);
     const user = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(cpf));
-    if (!user) return { ok: false, error: 'CPF não encontrado neste aparelho.' };
+    if (!user) return { ok: false, error: 'CPF não encontrado neste aparelho. Solicite acesso ao Master (Alan).' };
+    if (user.active === false) return { ok: false, error: 'Acesso bloqueado pelo Administrador Master.' };
     const ok = await verifyPasswordSalted(password, user.password_salt, user.password_hash);
     if (!ok) return { ok: false, error: 'Senha incorreta. Tente novamente.' };
 
@@ -1477,7 +1630,13 @@
     tx.objectStore('users').put(user);
     tx.objectStore('settings').put({ key: 'active_user_cpf', value: keepLoggedIn !== false ? cpf : '' });
     await txDone(tx);
-    return { ok: true, user: { id: cpf, cpf, cpfFormatted: formatCpf(cpf), nome: user.nome } };
+    return {
+      ok: true,
+      user: {
+        id: user.cpf, cpf: user.cpf, cpfFormatted: formatCpf(user.cpf),
+        nome: user.nome, role: user.role || 'OPERADOR', active: true
+      }
+    };
   }
 
   async function changePassword({ cpf: rawCpf, currentPassword, newPassword }) {
@@ -1507,21 +1666,158 @@
   async function deleteAccount({ cpf: rawCpf, currentPassword, wipeAllBirds }) {
     const cpf = digitsOnly(rawCpf);
     const db = await openDb();
+    await normalizeUsersMigration(db);
     const user = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(cpf));
     if (!user) return { ok: false, error: 'Usuário não encontrado.' };
     const ok = await verifyPasswordSalted(currentPassword || '', user.password_salt, user.password_hash);
     if (!ok) return { ok: false, error: 'Senha incorreta. Conta não excluída.' };
 
-    const stores = wipeAllBirds ? ['users', 'settings', 'birds', 'fotos'] : ['users', 'settings'];
+    const allowWipe = !!wipeAllBirds && user.role === 'MASTER';
+    const stores = allowWipe ? ['users', 'settings', 'birds', 'fotos'] : ['users', 'settings'];
     const tx = db.transaction(stores, 'readwrite');
     tx.objectStore('users').delete(cpf);
     tx.objectStore('settings').put({ key: 'active_user_cpf', value: '' });
-    if (wipeAllBirds) {
+    if (allowWipe) {
       tx.objectStore('birds').clear();
       tx.objectStore('fotos').clear();
     }
     await txDone(tx);
-    return { ok: true, wipedBirds: !!wipeAllBirds };
+    return { ok: true, wipedBirds: allowWipe };
+  }
+
+  async function listUsers(masterCpf) {
+    const db = await openDb();
+    await normalizeUsersMigration(db);
+    await assertIsMaster(db, masterCpf);
+    const users = await getAllStore(db, 'users');
+    users.sort((a, b) => (a.role === 'MASTER' ? -1 : 1) - (b.role === 'MASTER' ? -1 : 1) || (a.nome || '').localeCompare(b.nome || ''));
+    return users.map((u) => ({
+      id: u.cpf,
+      cpf: u.cpf,
+      cpfFormatted: formatCpf(u.cpf),
+      nome: u.nome || '',
+      role: u.role || 'OPERADOR',
+      active: u.active !== false,
+      created_at: u.created_at || 0,
+      last_login_at: u.last_login_at || 0
+    }));
+  }
+
+  async function adminCreateUser({ masterCpf, nome, cpf: rawCpf, password, role }) {
+    try {
+      const db = await openDb();
+      await normalizeUsersMigration(db);
+      await assertIsMaster(db, masterCpf);
+      const cleanName = str(nome);
+      if (cleanName.length < 3) return { ok: false, error: 'Informe o nome completo (mínimo 3 letras).' };
+      const cpf = digitsOnly(rawCpf);
+      if (!isValidCpf(cpf)) return { ok: false, error: 'CPF inválido. Verifique os 11 dígitos.' };
+      const pwdErr = validateAlphanumericPassword(password);
+      if (pwdErr) return { ok: false, error: pwdErr };
+      const safeRole = normalizeManagedRole(role);
+
+      const exists = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(cpf));
+      if (exists) return { ok: false, error: 'Este CPF já está cadastrado.' };
+
+      const salt = randomSaltHex();
+      const hash = await hashPasswordSalted(password, salt);
+      const now = Date.now();
+      const tx = db.transaction('users', 'readwrite');
+      tx.objectStore('users').put({
+        cpf, nome: cleanName, password_hash: hash, password_salt: salt,
+        role: safeRole, active: true, created_by: digitsOnly(masterCpf), created_at: now, last_login_at: 0
+      });
+      await txDone(tx);
+      return { ok: true, user: { id: cpf, cpf, cpfFormatted: formatCpf(cpf), nome: cleanName, role: safeRole, active: true } };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
+  }
+
+  async function adminSetUserActive({ masterCpf, targetCpf, active }) {
+    try {
+      const db = await openDb();
+      await normalizeUsersMigration(db);
+      await assertIsMaster(db, masterCpf);
+      const tCpf = digitsOnly(targetCpf);
+      const u = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(tCpf));
+      if (!u) return { ok: false, error: 'Usuário não encontrado.' };
+      if (u.role === 'MASTER') return { ok: false, error: 'A conta Master não pode ser bloqueada.' };
+      u.active = !!active;
+      const tx = db.transaction(['users', 'settings'], 'readwrite');
+      tx.objectStore('users').put(u);
+      if (!active && (await getActiveUserCpf()) === tCpf) {
+        tx.objectStore('settings').put({ key: 'active_user_cpf', value: '' });
+      }
+      await txDone(tx);
+      return { ok: true, active: u.active };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
+  }
+
+  async function adminSetUserRole({ masterCpf, targetCpf, role }) {
+    try {
+      const db = await openDb();
+      await normalizeUsersMigration(db);
+      await assertIsMaster(db, masterCpf);
+      const safeRole = normalizeManagedRole(role);
+      const tCpf = digitsOnly(targetCpf);
+      const u = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(tCpf));
+      if (!u) return { ok: false, error: 'Usuário não encontrado.' };
+      if (u.role === 'MASTER') return { ok: false, error: 'O perfil da conta Master não pode ser alterado.' };
+      u.role = safeRole;
+      const tx = db.transaction('users', 'readwrite');
+      tx.objectStore('users').put(u);
+      await txDone(tx);
+      return { ok: true, role: safeRole };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
+  }
+
+  async function adminResetUserPassword({ masterCpf, targetCpf, newPassword }) {
+    try {
+      const db = await openDb();
+      await normalizeUsersMigration(db);
+      await assertIsMaster(db, masterCpf);
+      const pwdErr = validateAlphanumericPassword(newPassword);
+      if (pwdErr) return { ok: false, error: pwdErr };
+      const tCpf = digitsOnly(targetCpf);
+      const u = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(tCpf));
+      if (!u) return { ok: false, error: 'Usuário não encontrado.' };
+      if (u.role === 'MASTER') return { ok: false, error: 'Para trocar a senha Master use Ajustes → Alterar Senha.' };
+      const salt = randomSaltHex();
+      u.password_salt = salt;
+      u.password_hash = await hashPasswordSalted(newPassword, salt);
+      const tx = db.transaction('users', 'readwrite');
+      tx.objectStore('users').put(u);
+      await txDone(tx);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
+  }
+
+  async function adminDeleteUser({ masterCpf, targetCpf }) {
+    try {
+      const db = await openDb();
+      await normalizeUsersMigration(db);
+      await assertIsMaster(db, masterCpf);
+      const tCpf = digitsOnly(targetCpf);
+      const u = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(tCpf));
+      if (!u) return { ok: false, error: 'Usuário não encontrado.' };
+      if (u.role === 'MASTER') return { ok: false, error: 'A conta Master não pode ser excluída por aqui.' };
+      const tx = db.transaction(['users', 'settings'], 'readwrite');
+      tx.objectStore('users').delete(tCpf);
+      if ((await getActiveUserCpf()) === tCpf) {
+        tx.objectStore('settings').put({ key: 'active_user_cpf', value: '' });
+      }
+      await txDone(tx);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
   }
 
   global.StudIosAdapter = {
@@ -1531,6 +1827,12 @@
     changePassword,
     logoutUser,
     deleteAccount,
+    listUsers,
+    adminCreateUser,
+    adminSetUserActive,
+    adminSetUserRole,
+    adminResetUserPassword,
+    adminDeleteUser,
     isValidCpf,
     formatCpf,
     getDashboardStats,

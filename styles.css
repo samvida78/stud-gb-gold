@@ -1500,3 +1500,109 @@ body.auth-locked .fab {
   display: none !important;
 }
 
+/* ==================== Master (Alan) & RBAC Styles ==================== */
+.master-banner {
+  background: linear-gradient(135deg, rgba(212, 175, 55, 0.24), rgba(212, 175, 55, 0.08));
+  border: 1.5px solid var(--gold);
+  color: var(--gold-bright);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-align: center;
+  margin-bottom: 12px;
+}
+
+.restricted-note {
+  background: rgba(11, 25, 44, 0.9);
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  color: #d6e0ed;
+  border-radius: 10px;
+  padding: 9px 11px;
+  font-size: 12px;
+  text-align: center;
+  margin-top: 12px;
+  line-height: 1.4;
+}
+
+.role-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  margin-top: 5px;
+}
+.role-MASTER { background: linear-gradient(135deg, #c5a028, #e8c95a); color: #07111e; }
+.role-GERENTE { background: #dbeafe; color: #1e40af; }
+.role-OPERADOR { background: #d1fae5; color: #065f46; }
+.role-VISUALIZADOR { background: #e2e8f0; color: #334155; }
+
+.user-row-card {
+  background: var(--navy-deep);
+  border: 1px solid rgba(212, 175, 55, 0.25);
+  border-radius: 11px;
+  padding: 11px 12px;
+  margin-bottom: 9px;
+}
+.user-row-card.master {
+  border-color: var(--gold);
+  background: linear-gradient(135deg, rgba(212, 175, 55, 0.12), var(--navy-deep));
+}
+.user-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.user-row-top strong {
+  display: block;
+  font-size: 14px;
+  color: #fff;
+}
+.user-row-cpf {
+  font-size: 11.5px;
+  color: var(--muted-light);
+  display: block;
+  margin-top: 2px;
+}
+.user-status-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+.user-status-pill.active { background: rgba(31, 168, 85, 0.22); color: #5ee694; border: 1px solid rgba(94, 230, 148, 0.4); }
+.user-status-pill.blocked { background: rgba(192, 57, 43, 0.25); color: #ff9c92; border: 1px solid rgba(255, 156, 146, 0.4); }
+
+.user-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.user-actions-row .btn {
+  flex: 1 1 auto;
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
+
+.readonly-banner {
+  background: rgba(212, 175, 55, 0.16);
+  border: 1px solid var(--gold);
+  color: var(--gold-bright);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  margin-bottom: 10px;
+}
+

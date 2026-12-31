@@ -151,6 +151,30 @@
       if (isAndroid) return parseJsonSafe(window.StudNative.deleteAccount(JSON.stringify(payload)), { ok: false, error: 'Erro ao excluir conta.' });
       return window.StudIosAdapter.deleteAccount(payload);
     },
+    async listUsers(masterCpf) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.listUsers(masterCpf), []);
+      return window.StudIosAdapter.listUsers(masterCpf);
+    },
+    async adminCreateUser(payload) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.adminCreateUser(JSON.stringify(payload)), { ok: false, error: 'Erro ao cadastrar usuário.' });
+      return window.StudIosAdapter.adminCreateUser(payload);
+    },
+    async adminSetUserActive(payload) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.adminSetUserActive(JSON.stringify(payload)), { ok: false, error: 'Erro ao alterar status.' });
+      return window.StudIosAdapter.adminSetUserActive(payload);
+    },
+    async adminSetUserRole(payload) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.adminSetUserRole(JSON.stringify(payload)), { ok: false, error: 'Erro ao alterar perfil.' });
+      return window.StudIosAdapter.adminSetUserRole(payload);
+    },
+    async adminResetUserPassword(payload) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.adminResetUserPassword(JSON.stringify(payload)), { ok: false, error: 'Erro ao redefinir senha.' });
+      return window.StudIosAdapter.adminResetUserPassword(payload);
+    },
+    async adminDeleteUser(payload) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.adminDeleteUser(JSON.stringify(payload)), { ok: false, error: 'Erro ao excluir usuário.' });
+      return window.StudIosAdapter.adminDeleteUser(payload);
+    },
     async getDashboardStats() {
       if (isAndroid) return parseJsonSafe(window.StudNative.getDashboardStats(), {});
       return window.StudIosAdapter.getDashboardStats();
@@ -246,7 +270,7 @@
       btn.classList.toggle('active', btn.dataset.tab === tab);
     });
 
-    $('fabNew').style.display = (tab === 'home' || tab === 'book') ? 'flex' : 'none';
+    $('fabNew').style.display = (canEditBirds() && (tab === 'home' || tab === 'book')) ? 'flex' : 'none';
     window.scrollTo(0, 0);
 
     if (tab === 'home') refreshHome();
@@ -313,10 +337,10 @@
 
   function renderBirdCardHtml(b) {
     const thumb = thumbSrcFor(b);
-    const title = b.nome || b.codigo_ind || 'Ave sem nome';
+    const title = b.nome || (b.anilha_dedo ? ('Anilha ' + b.anilha_dedo) : (b.codigo_ind || 'Ave sem nome'));
     const subParts = [];
-    if (b.codigo_ind && b.nome) subParts.push(b.codigo_ind);
-    if (b.anilha_dedo) subParts.push('Anilha: ' + b.anilha_dedo);
+    if (b.codigo_ind) subParts.push(b.codigo_ind);
+    if (b.anilha_dedo && b.nome) subParts.push('Anilha: ' + b.anilha_dedo);
     if (b.sexo) subParts.push(b.sexo);
     if (b.cor_plumagem) subParts.push(b.cor_plumagem);
     const pedParts = [];
@@ -453,6 +477,7 @@
     $('btnDuplicateSibling').disabled = true;
 
     switchTab('ficha');
+    applyFichaEditability();
   };
 
   window.openBird = async function (id) {
@@ -498,10 +523,11 @@
     renderPesagensRows(b.pesagens || []);
     renderFichaPhotos();
     renderFilhos(b.filhos || []);
-    $('btnDeleteFicha').style.display = 'inline-flex';
+    $('btnDeleteFicha').style.display = canDeleteBirds() ? 'inline-flex' : 'none';
     $('btnDuplicateSibling').disabled = false;
 
     switchTab('ficha');
+    applyFichaEditability();
   };
 
   window.closeFicha = function () {
@@ -1181,33 +1207,123 @@
     $('authRegisterForm').style.display = isLogin ? 'none' : 'block';
   };
 
-  function showAuthGate(defaultTab) {
+  function isMaster() { return !!(currentUser && currentUser.role === 'MASTER'); }
+  function canEditBirds() { return !!(currentUser && (currentUser.role === 'MASTER' || currentUser.role === 'GERENTE' || currentUser.role === 'OPERADOR')); }
+  function canDeleteBirds() { return !!(currentUser && (currentUser.role === 'MASTER' || currentUser.role === 'GERENTE')); }
+  function roleLabel(role) {
+    if (role === 'MASTER') return '👑 MASTER';
+    if (role === 'GERENTE') return 'GERENTE';
+    if (role === 'VISUALIZADOR') return 'VISUALIZADOR';
+    return 'OPERADOR';
+  }
+
+  function applyRoleUi() {
+    const master = isMaster();
+    const canEdit = canEditBirds();
+    const canDel = canDeleteBirds();
+    const setShow = (id, show, disp) => {
+      const el = $(id);
+      if (el) el.style.display = show ? (disp || '') : 'none';
+    };
+
+    setShow('panelMasterUsers', master, 'block');
+    setShow('btnHomeMasterUsers', master, 'inline-flex');
+    setShow('sideBtnUsers', master, 'flex');
+    setShow('delAccWipeWrap', master, 'flex');
+
+    setShow('btnHomeNew', canEdit, 'flex');
+    setShow('btnHomeBulk', canEdit, 'flex');
+    setShow('sideBtnNew', canEdit, 'inline-flex');
+    setShow('sideBtnBulk', canEdit, 'inline-flex');
+    setShow('fabNew', canEdit && (currentTab === 'home' || currentTab === 'book'), 'flex');
+    setShow('btnTopSaveFicha', canEdit, 'inline-flex');
+    setShow('btnSaveFicha', canEdit, 'inline-flex');
+    setShow('btnDuplicateSibling', canEdit, 'inline-flex');
+    setShow('fichaReadOnlyBanner', !canEdit, 'block');
+    setShow('btnImportBackup', canDel, 'inline-flex');
+
+    if (currentUser && currentUser.role === 'MASTER') {
+      $('platformBadge').textContent = '👑 MASTER';
+    } else if (currentUser) {
+      $('platformBadge').textContent = currentUser.role || 'OPERADOR';
+    }
+    updateAccountPanel();
+  }
+
+  function applyFichaEditability() {
+    const readOnly = !canEditBirds();
+    const sheet = document.querySelector('.ficha-sheet');
+    if (sheet) {
+      sheet.querySelectorAll('input, select, textarea').forEach((el) => {
+        el.disabled = readOnly;
+      });
+      sheet.querySelectorAll('.seg-btn, .q-light-chip, .row-del-btn, .photo-actions button').forEach((btn) => {
+        btn.disabled = readOnly;
+        btn.style.opacity = readOnly ? '0.6' : '';
+      });
+    }
+    const delBtn = $('btnDeleteFicha');
+    if (delBtn) delBtn.style.display = (ficha.id > 0 && canDeleteBirds()) ? 'inline-flex' : 'none';
+    const dupBtn = $('btnDuplicateSibling');
+    if (dupBtn) dupBtn.style.display = canEditBirds() ? 'inline-flex' : 'none';
+  }
+
+  function showAuthGate(hasUsers) {
     currentUser = null;
     document.body.classList.add('auth-locked');
     $('authGate').classList.remove('hidden');
     showAuthError('');
-    switchAuthTab(defaultTab || 'login');
+    const tabs = $('authTabs');
+    const banner = $('authMasterBanner');
+    const restr = $('authRestrictedNote');
+    if (hasUsers === true || hasUsers === 'login') {
+      if (tabs) tabs.style.display = 'none';
+      if (banner) banner.style.display = 'none';
+      if (restr) restr.style.display = 'block';
+      $('authLoginForm').style.display = 'block';
+      $('authRegisterForm').style.display = 'none';
+    } else {
+      if (tabs) tabs.style.display = 'none';
+      if (banner) banner.style.display = 'block';
+      if (restr) restr.style.display = 'none';
+      if (!$('regNome').value.trim()) $('regNome').value = 'Alan';
+      $('authLoginForm').style.display = 'none';
+      $('authRegisterForm').style.display = 'block';
+    }
   }
 
   async function unlockAppForUser(user) {
     currentUser = user;
     $('authGate').classList.add('hidden');
     document.body.classList.remove('auth-locked');
-    updateAccountPanel();
+    applyRoleUi();
     appSettings = await Api.getSettings();
     await loadRacas();
     switchTab('home');
+    if (isMaster()) await loadMasterUsers();
   }
 
   function updateAccountPanel() {
     if (!currentUser) return;
     const masked = 'CPF: ' + maskCpfForDisplay(currentUser.cpf);
+    const r = currentUser.role || 'OPERADOR';
+    const rTxt = roleLabel(r);
     $('accUserName').textContent = currentUser.nome || 'Usuário';
     $('accUserCpf').textContent = masked;
+    const ar = $('accUserRole');
+    if (ar) {
+      ar.textContent = rTxt;
+      ar.className = 'role-badge role-' + r;
+    }
     const sn = $('sideUserName');
     const sc = $('sideUserCpf');
+    const sr = $('sideUserRole');
     if (sn) sn.textContent = currentUser.nome || 'Usuário';
     if (sc) sc.textContent = masked;
+    if (sr) {
+      sr.textContent = rTxt;
+      sr.className = 'role-badge role-' + r;
+    }
   }
 
   window.submitLogin = async function (e) {
@@ -1310,9 +1426,156 @@
     showAuthGate(st.hasUsers ? 'login' : 'register');
   };
 
+  // ==================== Master (Alan) User Management ====================
+  let editingTargetCpf = '';
+  let editingTargetName = '';
+
+  window.openMasterUsersView = async function () {
+    if (!isMaster()) return;
+    switchTab('settings');
+    await loadMasterUsers();
+    const p = $('panelMasterUsers');
+    if (p) p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  async function loadMasterUsers() {
+    if (!isMaster()) return;
+    const wrap = $('masterUsersList');
+    if (!wrap) return;
+    const users = await Api.listUsers(currentUser.cpf);
+    if (!users || !users.length) {
+      wrap.innerHTML = '<p class="helper-text">Nenhum usuário cadastrado.</p>';
+      return;
+    }
+    wrap.innerHTML = users.map((u) => {
+      const isMe = u.role === 'MASTER';
+      const stCls = u.active ? 'active' : 'blocked';
+      const stTxt = u.active ? 'Ativo' : 'Bloqueado';
+      const safeName = esc(u.nome);
+      const safeCpfJs = esc(u.cpf);
+      return `
+        <div class="user-row-card ${isMe ? 'master' : ''}">
+          <div class="user-row-top">
+            <div style="min-width:0;">
+              <strong>${safeName}</strong>
+              <span class="user-row-cpf">CPF: ${esc(u.cpfFormatted || maskCpfForDisplay(u.cpf))}</span>
+              <span class="role-badge role-${esc(u.role)}">${esc(roleLabel(u.role))}</span>
+            </div>
+            <span class="user-status-pill ${stCls}">${stTxt}</span>
+          </div>
+          ${isMe ? '' : `
+          <div class="user-actions-row">
+            <button class="btn ${u.active ? 'btn-danger' : 'btn-wa'} btn-sm" type="button" onclick="toggleUserActive('${safeCpfJs}', ${!u.active})">${u.active ? 'Bloquear' : 'Ativar'}</button>
+            <button class="btn btn-navy btn-sm" type="button" onclick="openEditRoleModal('${safeCpfJs}', '${safeName}', '${esc(u.role)}')">Perfil</button>
+            <button class="btn btn-outline-gold btn-sm" type="button" onclick="openResetPwdModal('${safeCpfJs}', '${safeName}')">Senha</button>
+            <button class="btn btn-danger btn-sm" type="button" onclick="confirmDeleteUser('${safeCpfJs}', '${safeName}')">Excluir</button>
+          </div>`}
+        </div>`;
+    }).join('');
+  }
+
+  window.openCreateUserModal = function () {
+    if (!isMaster()) return;
+    $('cuNome').value = '';
+    $('cuCpf').value = '';
+    $('cuCpfStatus').textContent = '';
+    $('cuCpfStatus').className = 'cpf-status';
+    $('cuRole').value = 'OPERADOR';
+    $('cuPwd').value = '';
+    $('cuPwdConfirm').value = '';
+    showAuthError('', 'cuError');
+    openModal('createUserModal');
+  };
+
+  window.submitCreateUser = async function () {
+    if (!isMaster()) return;
+    showAuthError('', 'cuError');
+    const nome = $('cuNome').value.trim();
+    const cpf = $('cuCpf').value;
+    const role = $('cuRole').value;
+    const password = $('cuPwd').value;
+    const confirmPwd = $('cuPwdConfirm').value;
+    if (nome.length < 3) { showAuthError('Informe o nome completo.', 'cuError'); return; }
+    if (!isValidCpfClient(cpf)) { showAuthError('Informe um CPF válido (11 dígitos).', 'cuError'); return; }
+    if (password.length < 6 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+      showAuthError('A senha deve ter mín. 6 caracteres, com letras e números.', 'cuError');
+      return;
+    }
+    if (password !== confirmPwd) { showAuthError('As senhas não conferem.', 'cuError'); return; }
+
+    const res = await Api.adminCreateUser({ masterCpf: currentUser.cpf, nome, cpf, password, role });
+    if (!res || !res.ok) {
+      showAuthError((res && res.error) || 'Erro ao cadastrar usuário.', 'cuError');
+      return;
+    }
+    closeModal('createUserModal');
+    toast(`Usuário ${res.user.nome} cadastrado!`);
+    await loadMasterUsers();
+  };
+
+  window.toggleUserActive = async function (targetCpf, nextActive) {
+    if (!isMaster()) return;
+    const res = await Api.adminSetUserActive({ masterCpf: currentUser.cpf, targetCpf, active: nextActive });
+    if (!res || !res.ok) { toast((res && res.error) || 'Erro ao atualizar status.'); return; }
+    toast(nextActive ? 'Usuário ativado!' : 'Usuário bloqueado.');
+    await loadMasterUsers();
+  };
+
+  window.openEditRoleModal = function (cpf, nome, curRole) {
+    if (!isMaster()) return;
+    editingTargetCpf = cpf;
+    editingTargetName = nome;
+    $('erUserLabel').textContent = `Usuário: ${nome}`;
+    $('erRoleSelect').value = curRole || 'OPERADOR';
+    openModal('editUserRoleModal');
+  };
+
+  window.submitEditUserRole = async function () {
+    if (!isMaster() || !editingTargetCpf) return;
+    const role = $('erRoleSelect').value;
+    const res = await Api.adminSetUserRole({ masterCpf: currentUser.cpf, targetCpf: editingTargetCpf, role });
+    if (!res || !res.ok) { toast((res && res.error) || 'Erro ao alterar perfil.'); return; }
+    closeModal('editUserRoleModal');
+    toast(`Perfil de ${editingTargetName} atualizado para ${role}!`);
+    await loadMasterUsers();
+  };
+
+  window.openResetPwdModal = function (cpf, nome) {
+    if (!isMaster()) return;
+    editingTargetCpf = cpf;
+    editingTargetName = nome;
+    $('rpUserLabel').textContent = `Redefinir senha de: ${nome}`;
+    $('rpNewPwd').value = '';
+    $('rpConfPwd').value = '';
+    showAuthError('', 'rpError');
+    openModal('resetPwdModal');
+  };
+
+  window.submitResetUserPwd = async function () {
+    if (!isMaster() || !editingTargetCpf) return;
+    showAuthError('', 'rpError');
+    const newPassword = $('rpNewPwd').value;
+    const conf = $('rpConfPwd').value;
+    if (newPassword !== conf) { showAuthError('As senhas não conferem.', 'rpError'); return; }
+    const res = await Api.adminResetUserPassword({ masterCpf: currentUser.cpf, targetCpf: editingTargetCpf, newPassword });
+    if (!res || !res.ok) { showAuthError((res && res.error) || 'Erro ao redefinir senha.', 'rpError'); return; }
+    closeModal('resetPwdModal');
+    toast(`Senha de ${editingTargetName} redefinida!`);
+  };
+
+  window.confirmDeleteUser = async function (cpf, nome) {
+    if (!isMaster()) return;
+    if (!confirm(`Deseja realmente excluir o acesso de "${nome}"?`)) return;
+    const res = await Api.adminDeleteUser({ masterCpf: currentUser.cpf, targetCpf: cpf });
+    if (!res || !res.ok) { toast((res && res.error) || 'Erro ao excluir usuário.'); return; }
+    toast(`Usuário ${nome} removido.`);
+    await loadMasterUsers();
+  };
+
   // ==================== Settings ====================
   async function loadSettingsForm() {
     updateAccountPanel();
+    if (isMaster()) await loadMasterUsers();
     appSettings = await Api.getSettings();
     $('setPrefix').value = appSettings.codigo_prefix || 'GBG-';
     $('setNextSeq').value = appSettings.next_seq || '1';
@@ -1411,7 +1674,7 @@
     if (auth && auth.loggedIn && auth.user) {
       await unlockAppForUser(auth.user);
     } else {
-      showAuthGate(auth && auth.hasUsers ? 'login' : 'register');
+      showAuthGate(!!(auth && auth.hasUsers));
     }
   }
 
