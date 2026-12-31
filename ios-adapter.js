@@ -7,7 +7,7 @@
   'use strict';
 
   const DB_NAME = 'StudGBGoldDB';
-  const DB_VER = 3;
+  const DB_VER = 4;
   const SITUACOES = ['Plantel', 'Venda', 'Empréstimo', 'Transferência', 'Óbito'];
 
   let _dbPromise = null;
@@ -36,6 +36,10 @@
         }
         if (!db.objectStoreNames.contains('users')) {
           db.createObjectStore('users', { keyPath: 'cpf' });
+        }
+        if (!db.objectStoreNames.contains('access_logs')) {
+          const ls = db.createObjectStore('access_logs', { keyPath: 'id', autoIncrement: true });
+          ls.createIndex('created_at', 'created_at', { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -1315,7 +1319,7 @@
     }
     const payload = {
       app: 'Stud GB Gold',
-      version: '1.3.0',
+      version: '1.4.0',
       exportedAt: new Date().toISOString(),
       settings,
       birds,
@@ -1710,10 +1714,12 @@
     const tx = db.transaction(['users', 'settings'], 'readwrite');
     tx.objectStore('users').put({
       cpf, nome: cleanName, password_hash: hash, password_salt: salt,
-      role: assignedRole, active: true, created_by: 'SETUP', created_at: now, last_login_at: now
+      role: assignedRole, active: true, created_by: 'SETUP', created_at: now, last_login_at: now,
+      login_count: 1
     });
     tx.objectStore('settings').put({ key: 'active_user_cpf', value: keepLoggedIn !== false ? cpf : '' });
     await txDone(tx);
+    await recordAccessLog(db, { cpf, nome: cleanName, role: assignedRole, event: 'CADASTRO', detail: 'Primeiro cadastro no navegador/aparelho' });
     const s = await getSettings();
     if (assignedRole === 'MASTER' && !s.default_responsavel) {
       await saveSettings(Object.assign({}, s, { default_responsavel: cleanName }));
@@ -1730,11 +1736,15 @@
     await normalizeUsersMigration(db);
     const user = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(cpf));
     if (!user) return { ok: false, error: 'CPF não encontrado neste aparelho. Solicite acesso ao Master (Alan).' };
-    if (user.active === false) return { ok: false, error: 'Acesso bloqueado pelo Administrador Master.' };
+    if (user.active === false) {
+      await recordAccessLog(db, { cpf, nome: user.nome, role: user.role || 'OPERADOR', event: 'ACESSO_BLOQUEADO', detail: 'Tentativa de login em conta bloqueada' });
+      return { ok: false, error: 'Acesso bloqueado pelo Administrador Master.' };
+    }
     const ok = await verifyPasswordSalted(password, user.password_salt, user.password_hash);
     if (!ok) return { ok: false, error: 'Senha incorreta. Tente novamente.' };
 
     user.last_login_at = Date.now();
+    user.login_count = (user.login_count || 0) + 1;
     if (user.role !== 'MASTER' && isDesignatedManagerName(user.nome) && user.role !== 'GERENTE') {
       user.role = 'GERENTE';
     }
@@ -1742,6 +1752,7 @@
     tx.objectStore('users').put(user);
     tx.objectStore('settings').put({ key: 'active_user_cpf', value: keepLoggedIn !== false ? cpf : '' });
     await txDone(tx);
+    await recordAccessLog(db, { cpf, nome: user.nome, role: user.role || 'OPERADOR', event: 'LOGIN', detail: 'Entrou no sistema' });
     return {
       ok: true,
       user: {
@@ -1770,7 +1781,35 @@
     return { ok: true };
   }
 
+  async function recordAccessLog(db, { cpf, nome, role, event, detail }) {
+    try {
+      if (!db || !db.objectStoreNames.contains('access_logs')) return;
+      const tx = db.transaction('access_logs', 'readwrite');
+      tx.objectStore('access_logs').add({
+        cpf: digitsOnly(cpf || ''),
+        nome: str(nome || ''),
+        role: str(role || ''),
+        event: str(event || ''),
+        detail: str(detail || ''),
+        created_at: Date.now()
+      });
+      await txDone(tx);
+    } catch (_e) {
+      // Never block auth flows if audit logging fails
+    }
+  }
+
   async function logoutUser() {
+    try {
+      const activeCpf = digitsOnly(await getActiveUserCpf());
+      if (activeCpf) {
+        const db = await openDb();
+        const u = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(activeCpf));
+        if (u) {
+          await recordAccessLog(db, { cpf: activeCpf, nome: u.nome, role: u.role || 'OPERADOR', event: 'LOGOUT', detail: 'Saiu do sistema' });
+        }
+      }
+    } catch (_e) {}
     await setActiveUserCpf('');
     return { ok: true };
   }
@@ -1811,7 +1850,28 @@
       role: u.role || 'OPERADOR',
       active: u.active !== false,
       created_at: u.created_at || 0,
-      last_login_at: u.last_login_at || 0
+      last_login_at: u.last_login_at || 0,
+      login_count: u.login_count || 0
+    }));
+  }
+
+  async function listAccessLogs(masterCpf, limit) {
+    const db = await openDb();
+    await normalizeUsersMigration(db);
+    await assertIsMaster(db, masterCpf);
+    if (!db.objectStoreNames.contains('access_logs')) return [];
+    const safeLimit = Math.min(Math.max(1, Number(limit) || 50), 100);
+    const rows = await getAllStore(db, 'access_logs');
+    rows.sort((a, b) => (b.created_at || 0) - (a.created_at || 0) || (b.id || 0) - (a.id || 0));
+    return rows.slice(0, safeLimit).map((r) => ({
+      id: r.id,
+      cpf: r.cpf || '',
+      cpfFormatted: r.cpf ? formatCpf(r.cpf) : '',
+      nome: r.nome || '',
+      role: r.role || '',
+      event: r.event || '',
+      detail: r.detail || '',
+      created_at: r.created_at || 0
     }));
   }
 
@@ -1838,9 +1898,11 @@
       const tx = db.transaction('users', 'readwrite');
       tx.objectStore('users').put({
         cpf, nome: cleanName, password_hash: hash, password_salt: salt,
-        role: safeRole, active: true, created_by: digitsOnly(masterCpf), created_at: now, last_login_at: 0
+        role: safeRole, active: true, created_by: digitsOnly(masterCpf), created_at: now, last_login_at: 0,
+        login_count: 0
       });
       await txDone(tx);
+      await recordAccessLog(db, { cpf, nome: cleanName, role: safeRole, event: 'USUARIO_CRIADO', detail: 'Cadastrado pelo Master' });
       return { ok: true, user: { id: cpf, cpf, cpfFormatted: formatCpf(cpf), nome: cleanName, role: safeRole, active: true } };
     } catch (e) {
       return { ok: false, error: e.message || String(e) };
@@ -1864,6 +1926,11 @@
         tx.objectStore('settings').put({ key: 'active_user_cpf', value: '' });
       }
       await txDone(tx);
+      await recordAccessLog(db, {
+        cpf: tCpf, nome: u.nome, role: u.role || 'OPERADOR',
+        event: u.active ? 'USUARIO_ATIVADO' : 'USUARIO_BLOQUEADO',
+        detail: u.active ? 'Acesso reativado pelo Master' : 'Acesso bloqueado pelo Master'
+      });
       return { ok: true, active: u.active };
     } catch (e) {
       return { ok: false, error: e.message || String(e) };
@@ -1884,6 +1951,7 @@
       const tx = db.transaction('users', 'readwrite');
       tx.objectStore('users').put(u);
       await txDone(tx);
+      await recordAccessLog(db, { cpf: tCpf, nome: u.nome, role: safeRole, event: 'PERFIL_ALTERADO', detail: 'Novo perfil: ' + safeRole });
       return { ok: true, role: safeRole };
     } catch (e) {
       return { ok: false, error: e.message || String(e) };
@@ -1907,6 +1975,7 @@
       const tx = db.transaction('users', 'readwrite');
       tx.objectStore('users').put(u);
       await txDone(tx);
+      await recordAccessLog(db, { cpf: tCpf, nome: u.nome, role: u.role || 'OPERADOR', event: 'SENHA_REDEFINIDA', detail: 'Senha redefinida pelo Master' });
       return { ok: true };
     } catch (e) {
       return { ok: false, error: e.message || String(e) };
@@ -1929,6 +1998,7 @@
         tx.objectStore('settings').put({ key: 'active_user_cpf', value: '' });
       }
       await txDone(tx);
+      await recordAccessLog(db, { cpf: tCpf, nome: u.nome, role: u.role || 'OPERADOR', event: 'USUARIO_EXCLUIDO', detail: 'Conta excluída pelo Master' });
       return { ok: true };
     } catch (e) {
       return { ok: false, error: e.message || String(e) };
@@ -1943,6 +2013,7 @@
     logoutUser,
     deleteAccount,
     listUsers,
+    listAccessLogs,
     adminCreateUser,
     adminSetUserActive,
     adminSetUserRole,

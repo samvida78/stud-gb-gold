@@ -155,6 +155,10 @@
       if (isAndroid) return parseJsonSafe(window.StudNative.listUsers(masterCpf), []);
       return window.StudIosAdapter.listUsers(masterCpf);
     },
+    async listAccessLogs(masterCpf, limit) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.listAccessLogs(masterCpf, limit || 50), []);
+      return window.StudIosAdapter.listAccessLogs(masterCpf, limit || 50);
+    },
     async adminCreateUser(payload) {
       if (isAndroid) return parseJsonSafe(window.StudNative.adminCreateUser(JSON.stringify(payload)), { ok: false, error: 'Erro ao cadastrar usuário.' });
       return window.StudIosAdapter.adminCreateUser(payload);
@@ -261,6 +265,9 @@
 
   // ==================== Navigation ====================
   window.switchTab = function (tab) {
+    if (tab === 'users' && !isMaster()) {
+      tab = 'home';
+    }
     currentTab = tab;
     document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
     const viewEl = $('view-' + tab);
@@ -277,6 +284,7 @@
     if (tab === 'book') refreshBook(true);
     if (tab === 'export') refreshExportView();
     if (tab === 'settings') loadSettingsForm();
+    if (tab === 'users') loadMasterUsersView();
   };
 
   window.filterAndOpenBook = function (situacao) {
@@ -1228,9 +1236,12 @@
       if (el) el.style.display = show ? (disp || '') : 'none';
     };
 
-    setShow('panelMasterUsers', master, 'block');
+    setShow('panelMasterShortcut', master, 'block');
     setShow('btnHomeMasterUsers', master, 'inline-flex');
     setShow('sideBtnUsers', master, 'flex');
+    setShow('navBtnUsers', master, 'flex');
+    const bNav = document.querySelector('.bottom-nav');
+    if (bNav) bNav.classList.toggle('has-5', master);
     setShow('delAccWipeWrap', master, 'flex');
 
     setShow('btnHomeNew', canEdit, 'flex');
@@ -1336,7 +1347,7 @@
     appSettings = await Api.getSettings();
     await loadRacas();
     switchTab('home');
-    if (isMaster()) await loadMasterUsers();
+    if (isMaster()) await loadMasterUsersView();
   }
 
   function updateAccountPanel() {
@@ -1462,33 +1473,83 @@
     showAuthGate(st.hasUsers ? 'login' : 'register');
   };
 
-  // ==================== Master (Alan) User Management ====================
+  // ==================== Master (Alan) User Management & Access Logs ====================
   let editingTargetCpf = '';
   let editingTargetName = '';
+  let masterUsersCache = [];
+  let userSearchQuery = '';
+  let userFilterMode = 'ALL';
 
-  window.openMasterUsersView = async function () {
-    if (!isMaster()) return;
-    switchTab('settings');
-    await loadMasterUsers();
-    const p = $('panelMasterUsers');
-    if (p) p.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+  function rolePermissionDesc(role) {
+    if (role === 'MASTER') return 'Controle total do criatório, fichas, backup e gestão de usuários.';
+    if (role === 'GERENTE') return 'Cria, edita, exclui fichas, exporta livro e restaura backups.';
+    if (role === 'VISUALIZADOR') return 'Somente consulta fichas e relatórios (não altera registros).';
+    return 'Cria e edita fichas, fotos, vacinas e pesagens do plantel.';
+  }
 
-  async function loadMasterUsers() {
-    if (!isMaster()) return;
+  function formatDateTimeBr(ms) {
+    const n = Number(ms || 0);
+    if (!n) return '';
+    try {
+      const d = new Date(n);
+      if (isNaN(d.getTime())) return '';
+      return d.toLocaleString('pt-BR', {
+        day: '2-digit', month: '2-digit', year: 'numeric',
+        hour: '2-digit', minute: '2-digit'
+      });
+    } catch (_e) {
+      return '';
+    }
+  }
+
+  function logEventLabel(ev) {
+    const map = {
+      LOGIN: 'Login',
+      LOGOUT: 'Logout',
+      CADASTRO: 'Cadastro',
+      USUARIO_CRIADO: 'Usuário Criado',
+      USUARIO_ATIVADO: 'Ativado',
+      USUARIO_BLOQUEADO: 'Bloqueado',
+      ACESSO_BLOQUEADO: 'Tentativa Bloqueada',
+      PERFIL_ALTERADO: 'Perfil Alterado',
+      SENHA_REDEFINIDA: 'Senha Redefinida',
+      USUARIO_EXCLUIDO: 'Excluído'
+    };
+    return map[ev] || ev || 'Evento';
+  }
+
+  function renderFilteredMasterUsers() {
     const wrap = $('masterUsersList');
     if (!wrap) return;
-    const users = await Api.listUsers(currentUser.cpf);
-    if (!users || !users.length) {
-      wrap.innerHTML = '<p class="helper-text">Nenhum usuário cadastrado.</p>';
+    const q = (userSearchQuery || '').trim().toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
+    const filtered = masterUsersCache.filter((u) => {
+      if (userFilterMode === 'ACTIVE' && !u.active) return false;
+      if (userFilterMode === 'BLOCKED' && u.active) return false;
+      if (['GERENTE', 'OPERADOR', 'VISUALIZADOR'].includes(userFilterMode) && u.role !== userFilterMode) return false;
+      if (q) {
+        const nameMatch = (u.nome || '').toLowerCase().includes(q);
+        const cpfMatch = qDigits && String(u.cpf || '').includes(qDigits);
+        const cpfFmtMatch = String(u.cpfFormatted || '').toLowerCase().includes(q);
+        if (!nameMatch && !cpfMatch && !cpfFmtMatch) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      wrap.innerHTML = '<p class="helper-text" style="text-align:center;padding:12px 0;">Nenhum usuário encontrado para o filtro selecionado.</p>';
       return;
     }
-    wrap.innerHTML = users.map((u) => {
+
+    wrap.innerHTML = filtered.map((u) => {
       const isMe = u.role === 'MASTER';
       const stCls = u.active ? 'active' : 'blocked';
       const stTxt = u.active ? 'Ativo' : 'Bloqueado';
       const safeName = esc(u.nome);
-      const safeCpfJs = esc(u.cpf);
+      const safeCpf = esc(u.cpf);
+      const createdTxt = formatDateTimeBr(u.created_at) || '—';
+      const lastLoginTxt = formatDateTimeBr(u.last_login_at) || 'Nunca acessou';
+      const loginCount = Number(u.login_count || 0);
       return `
         <div class="user-row-card ${isMe ? 'master' : ''}">
           <div class="user-row-top">
@@ -1496,19 +1557,114 @@
               <strong>${safeName}</strong>
               <span class="user-row-cpf">CPF: ${esc(u.cpfFormatted || maskCpfForDisplay(u.cpf))}</span>
               <span class="role-badge role-${esc(u.role)}">${esc(roleLabel(u.role))}</span>
+              <span class="user-role-desc">${esc(rolePermissionDesc(u.role))}</span>
             </div>
             <span class="user-status-pill ${stCls}">${stTxt}</span>
           </div>
+          <div class="user-meta-grid">
+            <div class="user-meta-cell">
+              <span>Cadastrado em</span>
+              <strong>${esc(createdTxt)}</strong>
+            </div>
+            <div class="user-meta-cell">
+              <span>Último acesso</span>
+              <strong>${esc(lastLoginTxt)}</strong>
+            </div>
+            <div class="user-meta-cell">
+              <span>Total de acessos</span>
+              <strong>${loginCount}</strong>
+            </div>
+          </div>
           ${isMe ? '' : `
           <div class="user-actions-row">
-            <button class="btn ${u.active ? 'btn-danger' : 'btn-wa'} btn-sm" type="button" onclick="toggleUserActive('${safeCpfJs}', ${!u.active})">${u.active ? 'Bloquear' : 'Ativar'}</button>
-            <button class="btn btn-navy btn-sm" type="button" onclick="openEditRoleModal('${safeCpfJs}', '${safeName}', '${esc(u.role)}')">Perfil</button>
-            <button class="btn btn-outline-gold btn-sm" type="button" onclick="openResetPwdModal('${safeCpfJs}', '${safeName}')">Senha</button>
-            <button class="btn btn-danger btn-sm" type="button" onclick="confirmDeleteUser('${safeCpfJs}', '${safeName}')">Excluir</button>
+            <button class="btn ${u.active ? 'btn-danger' : 'btn-wa'} btn-sm" type="button" onclick="toggleUserActive('${safeCpf}', ${!u.active})">${u.active ? 'Bloquear' : 'Ativar'}</button>
+            <button class="btn btn-navy btn-sm" type="button" onclick="openEditRoleModalByCpf('${safeCpf}')">Perfil</button>
+            <button class="btn btn-outline-gold btn-sm" type="button" onclick="openResetPwdModalByCpf('${safeCpf}')">Senha</button>
+            <button class="btn btn-danger btn-sm" type="button" onclick="confirmDeleteUserByCpf('${safeCpf}')">Excluir</button>
           </div>`}
         </div>`;
     }).join('');
   }
+
+  function renderAccessLogs(logs) {
+    const wrap = $('accessLogsList');
+    if (!wrap) return;
+    if (!logs || !logs.length) {
+      wrap.innerHTML = '<p class="helper-text" style="text-align:center;padding:10px 0;">Nenhum registro de acesso ainda. Novos logins e ações aparecerão aqui.</p>';
+      return;
+    }
+    wrap.innerHTML = logs.map((l) => {
+      const ev = esc(l.event || '');
+      const lbl = esc(logEventLabel(l.event));
+      const dt = esc(formatDateTimeBr(l.created_at) || '—');
+      const cpfTxt = l.cpfFormatted ? ` • CPF: ${esc(l.cpfFormatted)}` : '';
+      const roleTxt = l.role ? ` (${esc(l.role)})` : '';
+      return `
+        <div class="log-item">
+          <div class="log-item-top">
+            <span class="log-badge ev-${ev}">${lbl}</span>
+            <span class="log-time">${dt}</span>
+          </div>
+          <div class="log-body">
+            <strong>${esc(l.nome || 'Sistema')}</strong>${roleTxt}${cpfTxt}
+            ${l.detail ? `<br><small>${esc(l.detail)}</small>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  window.clearUserSearch = function () {
+    const inp = $('userSearch');
+    if (inp) inp.value = '';
+    userSearchQuery = '';
+    const clr = $('userSearchClear');
+    if (clr) clr.style.display = 'none';
+    renderFilteredMasterUsers();
+  };
+
+  window.openMasterUsersView = function () {
+    if (!isMaster()) return;
+    switchTab('users');
+  };
+
+  async function loadMasterUsersView() {
+    if (!isMaster()) return;
+    const [users, logs] = await Promise.all([
+      Api.listUsers(currentUser.cpf),
+      Api.listAccessLogs(currentUser.cpf, 50)
+    ]);
+    masterUsersCache = Array.isArray(users) ? users : [];
+
+    const total = masterUsersCache.length;
+    const ativos = masterUsersCache.filter((u) => u.active).length;
+    const bloqueados = masterUsersCache.filter((u) => !u.active).length;
+    const gerentes = masterUsersCache.filter((u) => u.role === 'GERENTE').length;
+    if ($('uKpiTotal')) $('uKpiTotal').textContent = String(total);
+    if ($('uKpiAtivos')) $('uKpiAtivos').textContent = String(ativos);
+    if ($('uKpiBloqueados')) $('uKpiBloqueados').textContent = String(bloqueados);
+    if ($('uKpiGerentes')) $('uKpiGerentes').textContent = String(gerentes);
+
+    renderFilteredMasterUsers();
+    renderAccessLogs(Array.isArray(logs) ? logs : []);
+  }
+  const loadMasterUsers = loadMasterUsersView;
+  window.loadMasterUsersView = loadMasterUsersView;
+
+  window.openEditRoleModalByCpf = function (cpf) {
+    const u = masterUsersCache.find((x) => x.cpf === cpf);
+    if (!u) return;
+    window.openEditRoleModal(u.cpf, u.nome, u.role);
+  };
+  window.openResetPwdModalByCpf = function (cpf) {
+    const u = masterUsersCache.find((x) => x.cpf === cpf);
+    if (!u) return;
+    window.openResetPwdModal(u.cpf, u.nome);
+  };
+  window.confirmDeleteUserByCpf = function (cpf) {
+    const u = masterUsersCache.find((x) => x.cpf === cpf);
+    if (!u) return;
+    window.confirmDeleteUser(u.cpf, u.nome);
+  };
 
   window.openCreateUserModal = function () {
     if (!isMaster()) return;
@@ -1597,6 +1753,7 @@
     if (!res || !res.ok) { showAuthError((res && res.error) || 'Erro ao redefinir senha.', 'rpError'); return; }
     closeModal('resetPwdModal');
     toast(`Senha de ${editingTargetName} redefinida!`);
+    await loadMasterUsersView();
   };
 
   window.confirmDeleteUser = async function (cpf, nome) {
@@ -1611,7 +1768,6 @@
   // ==================== Settings ====================
   async function loadSettingsForm() {
     updateAccountPanel();
-    if (isMaster()) await loadMasterUsers();
     appSettings = await Api.getSettings();
     $('setPrefix').value = appSettings.codigo_prefix || 'GBG-';
     $('setNextSeq').value = appSettings.next_seq || '1';
@@ -1659,6 +1815,24 @@
     $('filterSexo').addEventListener('change', (e) => { bookState.sexo = e.target.value; refreshBook(true); });
     $('filterRaca').addEventListener('change', (e) => { bookState.raca = e.target.value; refreshBook(true); });
     $('filterSort').addEventListener('change', (e) => { bookState.sortBy = e.target.value; refreshBook(true); });
+
+    const uSearch = $('userSearch');
+    if (uSearch) {
+      uSearch.addEventListener('input', (e) => {
+        userSearchQuery = e.target.value || '';
+        const clr = $('userSearchClear');
+        if (clr) clr.style.display = userSearchQuery ? 'inline-block' : 'none';
+        renderFilteredMasterUsers();
+      });
+    }
+    document.querySelectorAll('#userFilterChips .chip-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        userFilterMode = btn.dataset.ufilter || 'ALL';
+        document.querySelectorAll('#userFilterChips .chip-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderFilteredMasterUsers();
+      });
+    });
 
     // Web/iOS file inputs for camera, gallery, backup restore
     const handlePhotoInput = async (e) => {
@@ -1719,6 +1893,7 @@
       else if (currentTab === 'book') await refreshBook(true);
       else if (currentTab === 'export') await refreshExportCount();
       else if (currentTab === 'settings') await loadSettingsForm();
+      else if (currentTab === 'users' && isMaster()) await loadMasterUsersView();
       toast(`Atualizado! ${(stats.total || 0).toLocaleString('pt-BR')} fichas no livro.`);
     } catch (e) {
       toast('Erro ao atualizar: ' + (e.message || e));
@@ -1790,10 +1965,10 @@
     bindEvents();
     setupPullToRefresh();
 
-    // Register Service Worker with active update check (Network-First v1.3.0)
+    // Register Service Worker with active update check (Network-First v1.4.0)
     if (!isAndroid && !isIosNative && 'serviceWorker' in navigator &&
         (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=1.3.0').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=1.4.0').then((reg) => {
         _swReg = reg;
         reg.update().catch(() => {});
       }).catch(() => {});

@@ -1098,6 +1098,9 @@ body {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
 }
+.bottom-nav.has-5 {
+  grid-template-columns: repeat(5, 1fr);
+}
 
 .nav-item {
   background: none;
@@ -1665,4 +1668,115 @@ body.auth-locked .fab {
   text-align: center;
   margin-bottom: 10px;
 }
+
+/* ==================== Dedicated Master Users & Access Logs (v1.4.0) ==================== */
+.users-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.user-role-desc {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #a9bbd0;
+  line-height: 1.35;
+}
+
+.user-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+@media (max-width: 420px) {
+  .user-meta-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.user-meta-cell {
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 7px;
+  padding: 6px 7px;
+}
+
+.user-meta-cell span {
+  display: block;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted-light);
+}
+
+.user-meta-cell strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #f1f5f9;
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.log-item {
+  background: var(--navy-deep);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-left: 3px solid var(--gold);
+  border-radius: 9px;
+  padding: 9px 10px;
+  margin-bottom: 7px;
+}
+
+.log-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.log-time {
+  font-size: 10.5px;
+  color: var(--muted-light);
+  white-space: nowrap;
+}
+
+.log-body {
+  margin-top: 5px;
+  font-size: 12px;
+  color: #e2e8f0;
+  line-height: 1.35;
+}
+
+.log-body small {
+  color: var(--muted-light);
+  font-size: 11px;
+}
+
+.log-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  background: rgba(212, 175, 55, 0.2);
+  color: var(--gold-bright);
+}
+.log-badge.ev-LOGIN { background: rgba(31, 168, 85, 0.22); color: #5ee694; }
+.log-badge.ev-LOGOUT { background: rgba(148, 163, 184, 0.22); color: #cbd5e1; }
+.log-badge.ev-CADASTRO,
+.log-badge.ev-USUARIO_CRIADO { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
+.log-badge.ev-USUARIO_ATIVADO { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
+.log-badge.ev-USUARIO_BLOQUEADO,
+.log-badge.ev-ACESSO_BLOQUEADO,
+.log-badge.ev-USUARIO_EXCLUIDO { background: rgba(239, 68, 68, 0.24); color: #fca5a5; }
+.log-badge.ev-PERFIL_ALTERADO,
+.log-badge.ev-SENHA_REDEFINIDA { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
+
 

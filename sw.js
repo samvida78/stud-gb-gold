@@ -1,13 +1,13 @@
-const CACHE_NAME = 'stud-gb-gold-site-v1.3.0';
+const CACHE_NAME = 'stud-gb-gold-site-v1.4.0';
 const CORE_ASSETS = [
   './',
   './index.html',
   './landing.css',
   './sistema.html',
-  './desktop-web.css?v=1.3.0',
-  './styles.css?v=1.3.0',
-  './ios-adapter.js?v=1.3.0',
-  './app.js?v=1.3.0',
+  './desktop-web.css?v=1.4.0',
+  './styles.css?v=1.4.0',
+  './ios-adapter.js?v=1.4.0',
+  './app.js?v=1.4.0',
   './privacidade.html',
   './manifest.webmanifest',
   './img/capa-stud-gb-gold.jpg',

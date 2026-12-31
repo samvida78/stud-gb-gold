@@ -10,8 +10,8 @@
   <meta name="apple-mobile-web-app-title" content="Stud GB Gold" />
   <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=1.3.0" />
-  <link rel="stylesheet" href="desktop-web.css?v=1.3.0" />
+  <link rel="stylesheet" href="styles.css?v=1.4.0" />
+  <link rel="stylesheet" href="desktop-web.css?v=1.4.0" />
 </head>
 <body class="auth-locked">
   <!-- ==================== AUTH GATE (LOGIN / CRIAR CONTA COM CPF) ==================== -->
@@ -127,7 +127,7 @@
       <button class="side-nav-item" type="button" data-tab="book" onclick="switchTab('book')">📖 Livro de Registro</button>
       <button class="side-nav-item" type="button" data-tab="export" onclick="switchTab('export')">📤 Exportar Livro</button>
       <button class="side-nav-item" type="button" data-tab="settings" onclick="switchTab('settings')">⚙️ Ajustes e Conta</button>
-      <button id="sideBtnUsers" class="side-nav-item" type="button" style="display:none;" onclick="openMasterUsersView()">👑 Gestão de Usuários</button>
+      <button id="sideBtnUsers" class="side-nav-item" type="button" data-tab="users" style="display:none;" onclick="switchTab('users')">👑 Gestão de Usuários</button>
     </nav>
     <div class="side-actions">
       <button id="sideBtnNew" class="btn btn-gold btn-sm btn-block" type="button" onclick="openNewFicha()">＋ Nova Ficha</button>
@@ -604,15 +604,14 @@
         </button>
       </div>
 
-      <div class="panel" id="panelMasterUsers" style="display:none;">
+      <div class="panel" id="panelMasterShortcut" style="display:none;">
         <div class="panel-head">
-          <h3 class="panel-title">👑 Gestão de Usuários (Master)</h3>
-          <button class="btn btn-gold btn-sm" type="button" onclick="openCreateUserModal()">＋ Novo Usuário</button>
+          <h3 class="panel-title">👑 Usuários e Acessos (Master)</h3>
         </div>
         <p class="helper-text" style="margin:0 0 10px;">
-          Apenas você (<strong>Master</strong>) pode cadastrar, alterar perfil, bloquear, resetar senha ou excluir usuários.
+          Veja todos os usuários cadastrados, total de logins, último acesso, histórico de eventos e gerencie perfis e bloqueios na tela dedicada.
         </p>
-        <div id="masterUsersList"></div>
+        <button class="btn btn-gold btn-block btn-sm" type="button" onclick="switchTab('users')">👑 Abrir Painel de Usuários →</button>
       </div>
 
       <div class="panel">
@@ -647,8 +646,65 @@
 
       <div class="panel">
         <div class="panel-head"><h3 class="panel-title">Sobre o Aplicativo</h3></div>
-        <p class="helper-text" id="aboutPlatformText">Stud GB Gold — Livro de Registro v1.3.0. Controle Master (Alan), Gerentes automáticos (Rhuana e Gustavo), login por CPF e senha alfanumérica, 29 fichas iniciais já cadastradas e atualização instantânea.</p>
+        <p class="helper-text" id="aboutPlatformText">Stud GB Gold — Livro de Registro v1.4.0. Painel dedicado Master de Usuários e Acessos com histórico de logins, Gerentes automáticos (Rhuana e Gustavo), login por CPF e senha alfanumérica, 29 fichas iniciais e atualização instantânea.</p>
         <button class="btn btn-ghost btn-sm btn-block" type="button" style="margin-top:8px;" onclick="openModal('privacyModal')">📄 Ver Política de Privacidade</button>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: USUÁRIOS E ACESSOS (MASTER) ==================== -->
+    <section id="view-users" class="view">
+      <div class="panel">
+        <div class="panel-head">
+          <h3 class="panel-title">👑 Gestão de Usuários e Acessos</h3>
+          <button class="btn btn-gold btn-sm" type="button" onclick="openCreateUserModal()">＋ Cadastrar Novo Usuário</button>
+        </div>
+        <p class="helper-text" style="margin:0;">
+          Área exclusiva do Administrador <strong>Master (Alan)</strong>. Consulte todos os usuários cadastrados, quantidade de acessos, último login e histórico recente de atividades.
+        </p>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card highlight">
+          <div class="kpi-num" id="uKpiTotal">0</div>
+          <div class="kpi-label">Total</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-num" id="uKpiAtivos">0</div>
+          <div class="kpi-label">Ativos</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-num" id="uKpiBloqueados">0</div>
+          <div class="kpi-label">Bloqueados</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-num" id="uKpiGerentes">0</div>
+          <div class="kpi-label">Gerentes</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="search-input-box" style="margin-bottom:10px;">
+          <span aria-hidden="true">🔍</span>
+          <input id="userSearch" type="search" placeholder="Buscar usuário por nome ou CPF..." autocomplete="off" />
+          <button id="userSearchClear" class="chip-clear" type="button" style="display:none;" onclick="clearUserSearch()">✕</button>
+        </div>
+        <div class="chip-row users-filter-chips" id="userFilterChips">
+          <button class="chip-btn active" type="button" data-ufilter="ALL">Todos</button>
+          <button class="chip-btn" type="button" data-ufilter="ACTIVE">Ativos</button>
+          <button class="chip-btn" type="button" data-ufilter="BLOCKED">Bloqueados</button>
+          <button class="chip-btn" type="button" data-ufilter="GERENTE">GERENTE</button>
+          <button class="chip-btn" type="button" data-ufilter="OPERADOR">OPERADOR</button>
+          <button class="chip-btn" type="button" data-ufilter="VISUALIZADOR">VISUALIZADOR</button>
+        </div>
+        <div id="masterUsersList" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3 class="panel-title">📜 Histórico de Acessos Recentes</h3>
+          <button class="panel-link" type="button" onclick="loadMasterUsersView()">↻ Atualizar</button>
+        </div>
+        <div id="accessLogsList"></div>
       </div>
     </section>
   </main>
@@ -667,6 +723,9 @@
     </button>
     <button class="nav-item" type="button" data-tab="settings" onclick="switchTab('settings')">
       <span class="nav-ic">⚙️</span><span>Ajustes</span>
+    </button>
+    <button id="navBtnUsers" class="nav-item" type="button" data-tab="users" style="display:none;" onclick="switchTab('users')">
+      <span class="nav-ic">👑</span><span>Usuários</span>
     </button>
   </nav>
 
@@ -1019,7 +1078,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="ios-adapter.js?v=1.3.0"></script>
-  <script src="app.js?v=1.3.0"></script>
+  <script src="ios-adapter.js?v=1.4.0"></script>
+  <script src="app.js?v=1.4.0"></script>
 </body>
 </html>
