@@ -1,0 +1,1423 @@
+/* Stud GB Gold — Livro de Registro (Android Native + iOS PWA / WKWebView) */
+(function () {
+  'use strict';
+
+  const isAndroid = !!(window.StudNative && typeof window.StudNative.getDashboardStats === 'function');
+  const isIosNative = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.studIos);
+  const DEFAULT_RACAS = ['Galo Mura', 'Mura Puro', 'Mura Linhagem Stud GB Gold', 'Mura Nacional'];
+
+  let currentTab = 'home';
+  let prevTabBeforeFicha = 'home';
+  let currentUser = null;
+  let appSettings = { default_raca: 'Galo Mura', default_responsavel: '', codigo_prefix: 'GBG-', next_seq: '1' };
+
+  // Book pagination state
+  let bookState = {
+    query: '',
+    situacao: 'Todas',
+    sexo: 'Todos',
+    raca: 'Todas',
+    sortBy: 'updated',
+    offset: 0,
+    limit: 50,
+    total: 0,
+    items: []
+  };
+
+  // Current editing ficha state
+  let ficha = {
+    id: 0,
+    sexo: '',
+    situacao: 'Plantel',
+    pai_id: null,
+    mae_id: null,
+    lastPaiText: '',
+    lastMaeText: '',
+    fotos: [],
+    filhos: []
+  };
+
+  let parentPickerSexo = 'Macho';
+  let activePhotoObj = null;
+  let searchTimer = null;
+  let pendingWebPhotoAction = null;
+
+  function $(id) { return document.getElementById(id); }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function parseJsonSafe(raw, fallback) {
+    try { return JSON.parse(raw); } catch (e) { return fallback; }
+  }
+
+  function toast(msg, ms) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove('show'), ms || 2800);
+  }
+
+  function openModal(id) { $(id).classList.add('open'); }
+  function closeModal(id) { $(id).classList.remove('open'); }
+  window.openModal = openModal;
+  window.closeModal = closeModal;
+  window.backdropClose = (e, id) => { if (e.target && e.target.id === id) closeModal(id); };
+
+  function showProgress(pct, msg) {
+    $('progressFill').style.width = Math.max(0, Math.min(100, pct || 0)) + '%';
+    $('progressMsg').textContent = msg || 'Aguarde...';
+    openModal('progressModal');
+  }
+  function hideProgress() { closeModal('progressModal'); }
+
+  // Native callbacks for Android Java
+  window.__onExportProgress = (pct, msg) => showProgress(pct, msg);
+  window.__onExportDone = (res) => {
+    hideProgress();
+    if (res && res.message) toast(res.message, 3600);
+  };
+  window.__onExportError = (msg) => {
+    hideProgress();
+    toast(msg || 'Erro durante a exportação.', 4000);
+  };
+  window.__onPhotosUpdated = (res) => {
+    if (res && Array.isArray(res.fotos) && Number(res.birdId) === Number(ficha.id)) {
+      ficha.fotos = res.fotos;
+      renderFichaPhotos();
+      toast(res.added > 1 ? `${res.added} fotos adicionadas!` : 'Foto adicionada com sucesso!');
+    }
+  };
+  window.__onPhotoError = (msg) => toast(msg || 'Erro ao adicionar foto.', 3600);
+  window.__onBackupRestored = async (res) => {
+    hideProgress();
+    if (res && res.ok) {
+      toast(`Backup restaurado! ${res.birdsRestored} fichas e ${res.photosRestored} fotos.`, 4200);
+      await loadRacas();
+      await refreshHome();
+      await refreshBook(true);
+    } else {
+      toast('Falha ao restaurar backup.', 3600);
+    }
+  };
+
+  window.__handleBack = () => {
+    const openModals = Array.from(document.querySelectorAll('.modal-backdrop.open'));
+    if (openModals.length > 0) {
+      const last = openModals[openModals.length - 1];
+      if (last.id !== 'progressModal') last.classList.remove('open');
+      return true;
+    }
+    if (currentTab === 'ficha') {
+      closeFicha();
+      return true;
+    }
+    if (currentTab !== 'home') {
+      switchTab('home');
+      return true;
+    }
+    return false;
+  };
+
+  // ==================== Unified API (Android Native vs iOS IndexedDB) ====================
+  const Api = {
+    async getAuthStatus() {
+      if (isAndroid) return parseJsonSafe(window.StudNative.getAuthStatus(), { loggedIn: false, hasUsers: false });
+      return window.StudIosAdapter.getAuthStatus();
+    },
+    async registerUser(payload) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.registerUser(JSON.stringify(payload)), { ok: false, error: 'Erro no cadastro.' });
+      return window.StudIosAdapter.registerUser(payload);
+    },
+    async loginUser(payload) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.loginUser(JSON.stringify(payload)), { ok: false, error: 'Erro no login.' });
+      return window.StudIosAdapter.loginUser(payload);
+    },
+    async changePassword(payload) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.changePassword(JSON.stringify(payload)), { ok: false, error: 'Erro ao alterar senha.' });
+      return window.StudIosAdapter.changePassword(payload);
+    },
+    async logoutUser() {
+      if (isAndroid) return parseJsonSafe(window.StudNative.logoutUser(), { ok: true });
+      return window.StudIosAdapter.logoutUser();
+    },
+    async deleteAccount(payload) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.deleteAccount(JSON.stringify(payload)), { ok: false, error: 'Erro ao excluir conta.' });
+      return window.StudIosAdapter.deleteAccount(payload);
+    },
+    async getDashboardStats() {
+      if (isAndroid) return parseJsonSafe(window.StudNative.getDashboardStats(), {});
+      return window.StudIosAdapter.getDashboardStats();
+    },
+    async listBirds(params) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.listBirds(JSON.stringify(params)), { total: 0, items: [] });
+      return window.StudIosAdapter.listBirds(params);
+    },
+    async getBirdFull(id) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.getBirdFull(Number(id)), null);
+      return window.StudIosAdapter.getBirdFull(Number(id));
+    },
+    async saveBird(data) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.saveBird(JSON.stringify(data)), { ok: false });
+      return window.StudIosAdapter.saveBird(data);
+    },
+    async duplicateBird(id) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.duplicateBird(Number(id)), { ok: false });
+      return window.StudIosAdapter.duplicateBird(Number(id));
+    },
+    async bulkCreateNinhada(spec) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.bulkCreateNinhada(JSON.stringify(spec)), { ok: false });
+      return window.StudIosAdapter.bulkCreateNinhada(spec);
+    },
+    async deleteBird(id) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.deleteBird(Number(id)), { ok: false });
+      return window.StudIosAdapter.deleteBird(Number(id));
+    },
+    async searchParents(sexo, query) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.searchParents(sexo, query), []);
+      return window.StudIosAdapter.searchParents(sexo, query);
+    },
+    async getDistinctRacas() {
+      if (isAndroid) return parseJsonSafe(window.StudNative.getDistinctRacas(), []);
+      return window.StudIosAdapter.getDistinctRacas();
+    },
+    async getSettings() {
+      if (isAndroid) return parseJsonSafe(window.StudNative.getSettings(), {});
+      return window.StudIosAdapter.getSettings();
+    },
+    async saveSettings(data) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.saveSettings(JSON.stringify(data)), {});
+      return window.StudIosAdapter.saveSettings(data);
+    },
+    async peekNextCodigo() {
+      if (isAndroid) return window.StudNative.peekNextCodigo();
+      return window.StudIosAdapter.peekNextCodigo();
+    },
+    async countFilteredBirds(filter) {
+      if (isAndroid) return parseInt(window.StudNative.countFilteredBirds(JSON.stringify(filter)), 10) || 0;
+      return window.StudIosAdapter.countFilteredBirds(filter);
+    },
+    async setPrimaryPhoto(birdId, photoId) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.setPrimaryPhoto(Number(birdId), Number(photoId)), []);
+      return window.StudIosAdapter.setPrimaryPhoto(Number(birdId), Number(photoId));
+    },
+    async updatePhotoCaption(photoId, caption) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.updatePhotoCaption(Number(photoId), caption), {});
+      return window.StudIosAdapter.updatePhotoCaption(Number(photoId), caption);
+    },
+    async deletePhoto(birdId, photoId) {
+      if (isAndroid) return parseJsonSafe(window.StudNative.deletePhoto(Number(birdId), Number(photoId)), []);
+      return window.StudIosAdapter.deletePhoto(Number(birdId), Number(photoId));
+    }
+  };
+
+  function thumbSrcFor(item) {
+    if (!item) return '';
+    if (isAndroid) return item.primary_thumb ? ('/media/thumb/' + item.primary_thumb) : '';
+    return item.thumb_url || '';
+  }
+
+  function photoSrcFor(f) {
+    if (!f) return '';
+    if (isAndroid) return f.file_name ? ('/media/photo/' + f.file_name) : '';
+    return f.photo_url || '';
+  }
+
+  function photoThumbSrcFor(f) {
+    if (!f) return '';
+    if (isAndroid) return f.thumb_name ? ('/media/thumb/' + f.thumb_name) : '';
+    return f.thumb_url || f.photo_url || '';
+  }
+
+  // ==================== Navigation ====================
+  window.switchTab = function (tab) {
+    currentTab = tab;
+    document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+    const viewEl = $('view-' + tab);
+    if (viewEl) viewEl.classList.add('active');
+
+    document.querySelectorAll('.nav-item, .side-nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+
+    $('fabNew').style.display = (tab === 'home' || tab === 'book') ? 'flex' : 'none';
+    window.scrollTo(0, 0);
+
+    if (tab === 'home') refreshHome();
+    if (tab === 'book') refreshBook(true);
+    if (tab === 'export') refreshExportView();
+    if (tab === 'settings') loadSettingsForm();
+  };
+
+  window.filterAndOpenBook = function (situacao) {
+    bookState.situacao = situacao;
+    document.querySelectorAll('#sitChips .chip-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.sit === situacao);
+    });
+    switchTab('book');
+  };
+
+  // ==================== Home / Dashboard ====================
+  async function refreshHome() {
+    const stats = await Api.getDashboardStats();
+    const total = stats.total || 0;
+    const bySit = stats.bySituacao || {};
+
+    $('heroTotalPill').textContent = total === 1 ? '1 ave registrada' : `${total.toLocaleString('pt-BR')} aves registradas`;
+    $('kpiTotal').textContent = total.toLocaleString('pt-BR');
+    $('kpiPlantel').textContent = (bySit['Plantel'] || 0).toLocaleString('pt-BR');
+    $('kpiMachos').textContent = (stats.machos || 0).toLocaleString('pt-BR');
+    $('kpiFemeas').textContent = (stats.femeas || 0).toLocaleString('pt-BR');
+    $('sitVenda').textContent = (bySit['Venda'] || 0).toLocaleString('pt-BR');
+    $('sitEmprestimo').textContent = (bySit['Empréstimo'] || 0).toLocaleString('pt-BR');
+    $('sitTransferencia').textContent = (bySit['Transferência'] || 0).toLocaleString('pt-BR');
+    const tp = stats.totalPhotos || 0;
+    $('kpiPhotosLabel').textContent = tp === 1 ? '1 foto salva' : `${tp.toLocaleString('pt-BR')} fotos salvas`;
+
+    const vacList = stats.upcomingVaccines || [];
+    const vacWrap = $('upcomingVaccinesList');
+    if (!vacList.length) {
+      vacWrap.innerHTML = '<p class="helper-text">Nenhuma próxima dose registrada ainda.</p>';
+    } else {
+      vacWrap.innerHTML = vacList.map((v) => `
+        <div class="vac-item" onclick="openBird(${v.bird_id})">
+          <div style="min-width:0;">
+            <strong style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              ${esc(v.nome || v.codigo_ind || 'Ave')} — ${esc(v.procedimento || 'Vacina')}
+            </strong>
+            <span style="font-size:11px;color:#a5b4c8;">${esc(v.codigo_ind || '')}${v.produto_lote ? ' • ' + esc(v.produto_lote) : ''}</span>
+          </div>
+          <span class="vac-date">${esc(v.prox_dose)}</span>
+        </div>
+      `).join('');
+    }
+
+    const recent = stats.recentBirds || [];
+    const rWrap = $('recentBirdsList');
+    if (!recent.length) {
+      rWrap.innerHTML = `
+        <div class="empty-state">
+          <img src="img/logo-emblema.png" alt="Stud GB Gold" />
+          <p>Seu Livro de Registro está pronto!<br>Toque em <strong>+ Nova Ficha</strong> ou <strong>Lote / Ninhada</strong> para começar.</p>
+        </div>`;
+    } else {
+      rWrap.innerHTML = recent.map(renderBirdCardHtml).join('');
+    }
+  }
+
+  function renderBirdCardHtml(b) {
+    const thumb = thumbSrcFor(b);
+    const title = b.nome || b.codigo_ind || 'Ave sem nome';
+    const subParts = [];
+    if (b.codigo_ind && b.nome) subParts.push(b.codigo_ind);
+    if (b.anilha_dedo) subParts.push('Anilha: ' + b.anilha_dedo);
+    if (b.sexo) subParts.push(b.sexo);
+    if (b.cor_plumagem) subParts.push(b.cor_plumagem);
+    const pedParts = [];
+    if (b.pai_nome) pedParts.push('Pai: ' + b.pai_nome);
+    if (b.mae_nome) pedParts.push('Mãe: ' + b.mae_nome);
+    const sit = b.situacao || 'Plantel';
+    const sitClass = 'st-' + sit;
+
+    return `
+      <div class="bird-card" onclick="openBird(${b.id})">
+        <div class="bird-thumb-wrap">
+          ${thumb
+            ? `<img src="${esc(thumb)}" alt="" loading="lazy" />`
+            : `<img src="img/logo-emblema.png" alt="" class="bird-thumb-placeholder" />`}
+          ${(b.photo_count || 0) > 0 ? `<span class="photo-count-badge">📷 ${b.photo_count}</span>` : ''}
+        </div>
+        <div class="bird-info">
+          <div class="bird-top">
+            <div class="bird-name">${esc(title)}</div>
+            <span class="status-pill ${esc(sitClass)}">${esc(sit)}</span>
+          </div>
+          <div class="bird-sub">${esc(subParts.join(' • ') || (b.raca_linhagem || 'Galo Mura'))}</div>
+          ${pedParts.length ? `<div class="bird-pedigree-line">${esc(pedParts.join(' | '))}</div>` : ''}
+        </div>
+        <button class="bird-wa-btn" type="button" title="Enviar no WhatsApp" onclick="event.stopPropagation(); quickWhatsApp(${b.id})">💬</button>
+      </div>
+    `;
+  }
+
+  // ==================== Book / Paginated Plantel List ====================
+  async function loadRacas() {
+    const dbRacas = await Api.getDistinctRacas();
+    const merged = Array.from(new Set(DEFAULT_RACAS.concat(dbRacas || [])));
+
+    $('listRacas').innerHTML = merged.map((r) => `<option value="${esc(r)}"></option>`).join('');
+
+    const curFilter = $('filterRaca').value || 'Todas';
+    $('filterRaca').innerHTML = '<option value="Todas">Todas linhagens</option>' +
+      (dbRacas || []).map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+    if (Array.from($('filterRaca').options).some((o) => o.value === curFilter)) $('filterRaca').value = curFilter;
+
+    const curExp = $('expRaca').value || 'Todas';
+    $('expRaca').innerHTML = '<option value="Todas">Todas as linhagens</option>' +
+      (dbRacas || []).map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+    if (Array.from($('expRaca').options).some((o) => o.value === curExp)) $('expRaca').value = curExp;
+  }
+
+  async function refreshBook(reset) {
+    if (reset) {
+      bookState.offset = 0;
+      bookState.items = [];
+    }
+    const res = await Api.listBirds({
+      query: bookState.query,
+      situacao: bookState.situacao,
+      sexo: bookState.sexo,
+      raca: bookState.raca,
+      sortBy: bookState.sortBy,
+      limit: bookState.limit,
+      offset: bookState.offset
+    });
+    bookState.total = res.total || 0;
+    const batch = res.items || [];
+    bookState.items = reset ? batch : bookState.items.concat(batch);
+    bookState.offset = bookState.items.length;
+
+    $('bookCountLabel').textContent = `${bookState.total.toLocaleString('pt-BR')} fichas encontradas` +
+      (bookState.items.length < bookState.total ? ` (exibindo ${bookState.items.length})` : '');
+
+    const wrap = $('bookList');
+    if (!bookState.items.length) {
+      wrap.innerHTML = `
+        <div class="empty-state">
+          <img src="img/logo-emblema.png" alt="" />
+          <p>Nenhuma ficha encontrada com os filtros atuais.</p>
+        </div>`;
+    } else {
+      wrap.innerHTML = bookState.items.map(renderBirdCardHtml).join('');
+    }
+    $('btnLoadMore').style.display = bookState.items.length < bookState.total ? 'inline-flex' : 'none';
+  }
+
+  window.loadMoreBirds = () => refreshBook(false);
+  window.clearBookSearch = () => {
+    $('bookSearch').value = '';
+    $('bookSearchClear').style.display = 'none';
+    bookState.query = '';
+    refreshBook(true);
+  };
+
+  // ==================== Ficha Editor ====================
+  window.openNewFicha = async function () {
+    prevTabBeforeFicha = (currentTab === 'ficha') ? prevTabBeforeFicha : currentTab;
+    appSettings = await Api.getSettings();
+    const nextCode = await Api.peekNextCodigo();
+
+    ficha = {
+      id: 0,
+      sexo: '',
+      situacao: 'Plantel',
+      pai_id: null,
+      mae_id: null,
+      lastPaiText: '',
+      lastMaeText: '',
+      fotos: [],
+      filhos: []
+    };
+
+    $('fNome').value = '';
+    $('fRaca').value = appSettings.default_raca || 'Galo Mura';
+    $('fNasc').value = '';
+    $('fAnilha').value = '';
+    $('fCodigo').value = nextCode || '';
+    $('fPostura').value = '';
+    $('fCor').value = '';
+    $('fPai').value = '';
+    $('fAvoPatM').value = '';
+    $('fAvoPatF').value = '';
+    $('fMae').value = '';
+    $('fAvoMatM').value = '';
+    $('fAvoMatF').value = '';
+    $('fMovData').value = '';
+    $('fDestino').value = '';
+    $('fResp').value = appSettings.default_responsavel || '';
+    $('fObs').value = '';
+
+    selectSexo('');
+    selectSituacao('Plantel');
+    renderSanitarioRows([]);
+    renderPesagensRows([]);
+    renderFichaPhotos();
+    renderFilhos([]);
+    $('btnDeleteFicha').style.display = 'none';
+    $('btnDuplicateSibling').disabled = true;
+
+    switchTab('ficha');
+  };
+
+  window.openBird = async function (id) {
+    const b = await Api.getBirdFull(id);
+    if (!b || b.ok === false) {
+      toast('Ficha não encontrada.');
+      return;
+    }
+    prevTabBeforeFicha = (currentTab === 'ficha') ? prevTabBeforeFicha : currentTab;
+    ficha = {
+      id: b.id,
+      sexo: b.sexo || '',
+      situacao: b.situacao || 'Plantel',
+      pai_id: b.pai_id || null,
+      mae_id: b.mae_id || null,
+      lastPaiText: b.pai_nome || '',
+      lastMaeText: b.mae_nome || '',
+      fotos: b.fotos || [],
+      filhos: b.filhos || []
+    };
+
+    $('fNome').value = b.nome || '';
+    $('fRaca').value = b.raca_linhagem || '';
+    $('fNasc').value = b.nascimento || '';
+    $('fAnilha').value = b.anilha_dedo || '';
+    $('fCodigo').value = b.codigo_ind || '';
+    $('fPostura').value = b.postura_eclosao || '';
+    $('fCor').value = b.cor_plumagem || '';
+    $('fPai').value = b.pai_nome || '';
+    $('fAvoPatM').value = b.avo_pat_m || '';
+    $('fAvoPatF').value = b.avo_pat_f || '';
+    $('fMae').value = b.mae_nome || '';
+    $('fAvoMatM').value = b.avo_mat_m || '';
+    $('fAvoMatF').value = b.avo_mat_f || '';
+    $('fMovData').value = b.mov_data || '';
+    $('fDestino').value = b.destino_comprador || '';
+    $('fResp').value = b.assinatura_resp || '';
+    $('fObs').value = b.observacoes || '';
+
+    selectSexo(ficha.sexo);
+    selectSituacao(ficha.situacao);
+    renderSanitarioRows(b.sanitario || []);
+    renderPesagensRows(b.pesagens || []);
+    renderFichaPhotos();
+    renderFilhos(b.filhos || []);
+    $('btnDeleteFicha').style.display = 'inline-flex';
+    $('btnDuplicateSibling').disabled = false;
+
+    switchTab('ficha');
+  };
+
+  window.closeFicha = function () {
+    switchTab(prevTabBeforeFicha || 'home');
+  };
+
+  window.selectSexo = function (val) {
+    ficha.sexo = val;
+    document.querySelectorAll('#fSexoGroup .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.val === val);
+    });
+  };
+
+  window.selectSituacao = function (val) {
+    ficha.situacao = val || 'Plantel';
+    document.querySelectorAll('#fSituacaoGroup .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.val === ficha.situacao);
+    });
+  };
+
+  window.clearParentIdIfChanged = function (which) {
+    if (which === 'pai' && $('fPai').value.trim() !== ficha.lastPaiText) {
+      ficha.pai_id = null;
+    }
+    if (which === 'mae' && $('fMae').value.trim() !== ficha.lastMaeText) {
+      ficha.mae_id = null;
+    }
+  };
+
+  function todayIso() {
+    const d = new Date();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${m}-${day}`;
+  }
+
+  // Dynamic Rows: Sanitário
+  function collectSanitario() {
+    return Array.from(document.querySelectorAll('#sanitarioRows .dyn-row')).map((row) => ({
+      data: row.querySelector('.s-data').value.trim(),
+      procedimento: row.querySelector('.s-proc').value.trim(),
+      produto_lote: row.querySelector('.s-lote').value.trim(),
+      prox_dose: row.querySelector('.s-prox').value.trim()
+    }));
+  }
+
+  function renderSanitarioRows(rows) {
+    const wrap = $('sanitarioRows');
+    if (!rows || !rows.length) {
+      wrap.innerHTML = '<p style="font-size:12px;color:#5d6675;margin:0 0 6px;">Toque em um procedimento rápido acima ou em <strong>+ Linha</strong>.</p>';
+      return;
+    }
+    wrap.innerHTML = rows.map((r, i) => `
+      <div class="dyn-row">
+        <div class="dyn-row-head">
+          <span>Registro #${i + 1}</span>
+          <button class="row-del-btn" type="button" onclick="removeSanitarioRow(${i})">Remover</button>
+        </div>
+        <div class="dyn-grid-2">
+          <input class="s-data" type="date" value="${esc(r.data)}" />
+          <input class="s-prox" type="date" value="${esc(r.prox_dose)}" placeholder="Próx. dose" title="Próxima dose" />
+        </div>
+        <div class="dyn-grid-1" style="margin-bottom:7px;">
+          <input class="s-proc" type="text" placeholder="Procedimento / Vacina" value="${esc(r.procedimento)}" />
+        </div>
+        <div class="dyn-grid-1">
+          <input class="s-lote" type="text" placeholder="Produto / Lote" value="${esc(r.produto_lote)}" />
+        </div>
+      </div>
+    `).join('');
+  }
+
+  window.addSanitarioRow = function (procPreset) {
+    const rows = collectSanitario();
+    rows.push({
+      data: todayIso(),
+      procedimento: procPreset || '',
+      produto_lote: '',
+      prox_dose: ''
+    });
+    renderSanitarioRows(rows);
+  };
+
+  window.removeSanitarioRow = function (idx) {
+    const rows = collectSanitario();
+    rows.splice(idx, 1);
+    renderSanitarioRows(rows);
+  };
+
+  // Dynamic Rows: Pesagens
+  function collectPesagens() {
+    return Array.from(document.querySelectorAll('#pesagensRows .dyn-row')).map((row) => ({
+      data: row.querySelector('.p-data').value.trim(),
+      peso_kg: row.querySelector('.p-peso').value.trim(),
+      manejo: row.querySelector('.p-manejo').value.trim()
+    }));
+  }
+
+  function updateLatestWeightBadge(rows) {
+    const filled = (rows || []).filter((r) => r.peso_kg);
+    $('latestWeightBadge').textContent = filled.length ? `Último: ${filled[filled.length - 1].peso_kg} kg` : '';
+  }
+
+  function renderPesagensRows(rows) {
+    const wrap = $('pesagensRows');
+    updateLatestWeightBadge(rows);
+    if (!rows || !rows.length) {
+      wrap.innerHTML = '<p style="font-size:12px;color:#5d6675;margin:0 0 8px;">Nenhuma pesagem registrada.</p>';
+      return;
+    }
+    wrap.innerHTML = rows.map((r, i) => `
+      <div class="dyn-row">
+        <div class="dyn-row-head">
+          <span>Pesagem #${i + 1}</span>
+          <button class="row-del-btn" type="button" onclick="removePesagemRow(${i})">Remover</button>
+        </div>
+        <div class="dyn-grid-2">
+          <input class="p-data" type="date" value="${esc(r.data)}" />
+          <input class="p-peso" type="number" step="0.01" min="0" placeholder="Peso (Kg)" value="${esc(r.peso_kg)}" oninput="refreshWeightBadge()" />
+        </div>
+        <div class="dyn-grid-1">
+          <input class="p-manejo" type="text" list="listManejo" placeholder="Manejo / Observações (ex.: Recria, Muda...)" value="${esc(r.manejo)}" />
+        </div>
+      </div>
+    `).join('');
+  }
+
+  window.refreshWeightBadge = () => updateLatestWeightBadge(collectPesagens());
+  window.addPesagemRow = function () {
+    const rows = collectPesagens();
+    rows.push({ data: todayIso(), peso_kg: '', manejo: '' });
+    renderPesagensRows(rows);
+  };
+  window.removePesagemRow = function (idx) {
+    const rows = collectPesagens();
+    rows.splice(idx, 1);
+    renderPesagensRows(rows);
+  };
+
+  function renderFilhos(list) {
+    const wrap = $('fichaFilhosWrap');
+    if (!list || !list.length) {
+      wrap.style.display = 'none';
+      return;
+    }
+    wrap.style.display = 'block';
+    $('fichaFilhosCount').textContent = list.length;
+    $('fichaFilhosList').innerHTML = list.map((ch) => `
+      <div class="child-item" onclick="openBird(${ch.id})">
+        <div>
+          <strong style="color:#0b192c;font-size:13px;">${esc(ch.nome || ch.codigo_ind || 'Ave')}</strong>
+          <div style="font-size:11px;color:#5d6675;">${esc(ch.codigo_ind || '')}${ch.sexo ? ' • ' + esc(ch.sexo) : ''}</div>
+        </div>
+        <span class="status-pill st-${esc(ch.situacao || 'Plantel')}">${esc(ch.situacao || 'Plantel')}</span>
+      </div>
+    `).join('');
+  }
+
+  function gatherFichaPayload() {
+    return {
+      id: ficha.id || 0,
+      codigo_ind: $('fCodigo').value.trim(),
+      nome: $('fNome').value.trim(),
+      raca_linhagem: $('fRaca').value.trim(),
+      sexo: ficha.sexo,
+      nascimento: $('fNasc').value.trim(),
+      anilha_dedo: $('fAnilha').value.trim(),
+      postura_eclosao: $('fPostura').value.trim(),
+      cor_plumagem: $('fCor').value.trim(),
+      pai_id: ficha.pai_id,
+      pai_nome: $('fPai').value.trim(),
+      avo_pat_m: $('fAvoPatM').value.trim(),
+      avo_pat_f: $('fAvoPatF').value.trim(),
+      mae_id: ficha.mae_id,
+      mae_nome: $('fMae').value.trim(),
+      avo_mat_m: $('fAvoMatM').value.trim(),
+      avo_mat_f: $('fAvoMatF').value.trim(),
+      situacao: ficha.situacao || 'Plantel',
+      mov_data: $('fMovData').value.trim(),
+      destino_comprador: $('fDestino').value.trim(),
+      assinatura_resp: $('fResp').value.trim(),
+      observacoes: $('fObs').value.trim(),
+      sanitario: collectSanitario(),
+      pesagens: collectPesagens()
+    };
+  }
+
+  window.saveCurrentFicha = async function (silent) {
+    const payload = gatherFichaPayload();
+    const res = await Api.saveBird(payload);
+    if (!res || !res.ok) {
+      toast((res && res.error) || 'Erro ao salvar ficha.');
+      return null;
+    }
+    ficha.id = res.id;
+    ficha.lastPaiText = payload.pai_nome;
+    ficha.lastMaeText = payload.mae_nome;
+    if (res.codigo_ind) $('fCodigo').value = res.codigo_ind;
+    $('btnDeleteFicha').style.display = 'inline-flex';
+    $('btnDuplicateSibling').disabled = false;
+    await loadRacas();
+    if (!silent) toast(`Ficha ${res.codigo_ind || ''} salva!`);
+    return res.id;
+  };
+
+  window.duplicateCurrentAsSibling = async function () {
+    const id = ficha.id > 0 ? ficha.id : await saveCurrentFicha(true);
+    if (!id) return;
+    const res = await Api.duplicateBird(id);
+    if (res && res.ok) {
+      toast(`Irmão criado: ${res.codigo_ind}! Preencha nome/anilha.`);
+      openBird(res.id);
+    } else {
+      toast('Erro ao duplicar ficha.');
+    }
+  };
+
+  window.deleteCurrentFicha = async function () {
+    if (!ficha.id) return;
+    if (!confirm('Deseja realmente excluir esta ficha e todas as fotos dela? Essa ação não pode ser desfeita.')) return;
+    const res = await Api.deleteBird(ficha.id);
+    if (res && res.ok) {
+      toast('Ficha excluída.');
+      closeFicha();
+    } else {
+      toast('Erro ao excluir ficha.');
+    }
+  };
+
+  // ==================== Photos ====================
+  function renderFichaPhotos() {
+    const fotos = ficha.fotos || [];
+    $('fichaPhotoCount').textContent = fotos.length === 1 ? '1 foto' : `${fotos.length} fotos`;
+    const primary = fotos.find((f) => f.is_primary) || fotos[0] || null;
+    const mainBox = $('fichaMainPhotoBox');
+    if (primary) {
+      mainBox.innerHTML = `<img src="${esc(photoSrcFor(primary))}" alt="Foto principal" />`;
+    } else {
+      mainBox.innerHTML = '<span class="ph-empty">📷 Sem foto principal</span>';
+    }
+    const strip = $('fichaPhotoStrip');
+    strip.innerHTML = fotos.map((f) => `
+      <div class="photo-thumb-item ${f.is_primary ? 'primary' : ''}" onclick="openPhotoLightbox(${f.id})">
+        <img src="${esc(photoThumbSrcFor(f))}" alt="Foto" />
+        ${f.is_primary ? '<span class="photo-star">★</span>' : ''}
+      </div>
+    `).join('');
+  }
+
+  async function ensureSavedForPhoto() {
+    if (ficha.id > 0) return ficha.id;
+    const id = await saveCurrentFicha(true);
+    if (id) toast('Ficha criada para anexar fotos.');
+    return id;
+  }
+
+  window.triggerCapturePhoto = async function () {
+    const id = await ensureSavedForPhoto();
+    if (!id) return;
+    if (isAndroid) {
+      window.StudNative.capturePhoto(Number(id));
+    } else {
+      pendingWebPhotoAction = id;
+      $('webCameraInput').value = '';
+      $('webCameraInput').click();
+    }
+  };
+
+  window.triggerPickPhotos = async function () {
+    const id = await ensureSavedForPhoto();
+    if (!id) return;
+    if (isAndroid) {
+      window.StudNative.pickPhotos(Number(id));
+    } else {
+      pendingWebPhotoAction = id;
+      $('webGalleryInput').value = '';
+      $('webGalleryInput').click();
+    }
+  };
+
+  window.openPrimaryPhotoLightbox = function () {
+    const fotos = ficha.fotos || [];
+    const primary = fotos.find((f) => f.is_primary) || fotos[0];
+    if (primary) openPhotoLightbox(primary.id);
+    else triggerPickPhotos();
+  };
+
+  window.openPhotoLightbox = function (photoId) {
+    const f = (ficha.fotos || []).find((x) => Number(x.id) === Number(photoId));
+    if (!f) return;
+    activePhotoObj = f;
+    $('lightboxImg').src = photoSrcFor(f);
+    $('photoCaptionInput').value = f.caption || '';
+    $('photoModalTitle').textContent = f.is_primary ? '★ Foto Principal' : 'Foto da Ave';
+    $('btnSetPrimaryPhoto').style.display = f.is_primary ? 'none' : 'inline-flex';
+    openModal('photoModal');
+  };
+
+  window.savePhotoCaption = async function () {
+    if (!activePhotoObj) return;
+    const cap = $('photoCaptionInput').value.trim();
+    await Api.updatePhotoCaption(activePhotoObj.id, cap);
+    activePhotoObj.caption = cap;
+    toast('Legenda salva!');
+  };
+
+  window.makeCurrentPhotoPrimary = async function () {
+    if (!activePhotoObj || !ficha.id) return;
+    ficha.fotos = await Api.setPrimaryPhoto(ficha.id, activePhotoObj.id);
+    renderFichaPhotos();
+    closeModal('photoModal');
+    toast('Foto principal atualizada!');
+  };
+
+  window.shareCurrentPhotoWa = async function () {
+    if (!activePhotoObj || !ficha.id) return;
+    if (isAndroid) {
+      window.StudNative.shareSinglePhotoWhatsApp(Number(ficha.id), activePhotoObj.file_name);
+    } else {
+      const r = await window.StudIosAdapter.shareBirdPhotoWithText(ficha.id, activePhotoObj.id);
+      if (r && r.message) toast(r.message);
+    }
+  };
+
+  window.deleteCurrentPhoto = async function () {
+    if (!activePhotoObj || !ficha.id) return;
+    if (!confirm('Excluir esta foto da ficha?')) return;
+    ficha.fotos = await Api.deletePhoto(ficha.id, activePhotoObj.id);
+    renderFichaPhotos();
+    closeModal('photoModal');
+    toast('Foto excluída.');
+  };
+
+  // ==================== Parent Picker ====================
+  window.openParentPicker = function (sexo) {
+    parentPickerSexo = sexo;
+    $('parentModalTitle').textContent = sexo === 'Macho' ? 'Buscar Reprodutor (Pai)' : 'Buscar Matriz (Mãe)';
+    $('parentSearchInput').value = '';
+    openModal('parentModal');
+    runParentSearch();
+  };
+
+  window.runParentSearch = async function () {
+    const q = $('parentSearchInput').value.trim();
+    const list = await Api.searchParents(parentPickerSexo, q);
+    const wrap = $('parentSearchResults');
+    if (!list || !list.length) {
+      wrap.innerHTML = '<p class="helper-text">Nenhuma ave encontrada. Você pode digitar o nome manualmente na ficha.</p>';
+      return;
+    }
+    wrap.innerHTML = list.map((p) => `
+      <div class="share-option" onclick="selectParent(${p.id}, ${esc(JSON.stringify(p))})">
+        <span class="so-ic">${parentPickerSexo === 'Macho' ? '🐓' : '🐔'}</span>
+        <div>
+          <strong>${esc(p.nome || p.codigo_ind || 'Ave')}</strong>
+          <span>${esc([p.codigo_ind, p.anilha_dedo, p.raca_linhagem].filter(Boolean).join(' • '))}</span>
+        </div>
+      </div>
+    `).join('');
+  };
+
+  window.selectParent = function (id, p) {
+    const display = p.nome || p.codigo_ind || '';
+    if (parentPickerSexo === 'Macho') {
+      ficha.pai_id = id;
+      ficha.lastPaiText = display;
+      $('fPai').value = display;
+      if (p.pai_nome) $('fAvoPatM').value = p.pai_nome;
+      if (p.mae_nome) $('fAvoPatF').value = p.mae_nome;
+      toast('Reprodutor e avós paternos preenchidos!');
+    } else {
+      ficha.mae_id = id;
+      ficha.lastMaeText = display;
+      $('fMae').value = display;
+      if (p.pai_nome) $('fAvoMatM').value = p.pai_nome;
+      if (p.mae_nome) $('fAvoMatF').value = p.mae_nome;
+      toast('Matriz e avós maternos preenchidos!');
+    }
+    closeModal('parentModal');
+  };
+
+  // ==================== WhatsApp Share Sheet ====================
+  let shareBirdId = 0;
+
+  window.quickWhatsApp = function (birdId) {
+    shareBirdId = Number(birdId);
+    $('shareBirdLabel').textContent = 'Escolha o formato de envio desta ficha:';
+    $('sharePhone').value = '';
+    openModal('shareModal');
+  };
+
+  window.openShareSheet = async function () {
+    const id = ficha.id > 0 ? ficha.id : await saveCurrentFicha(true);
+    if (!id) return;
+    shareBirdId = id;
+    const label = ($('fNome').value.trim() || $('fCodigo').value.trim() || ('Ave #' + id));
+    $('shareBirdLabel').textContent = `Ficha: ${label}`;
+    $('sharePhone').value = '';
+    openModal('shareModal');
+  };
+
+  window.shareBirdAction = async function (action) {
+    if (!shareBirdId) return;
+    const phone = $('sharePhone').value.trim();
+    closeModal('shareModal');
+
+    if (isAndroid) {
+      if (action === 'pdf_photos') window.StudNative.shareBirdWhatsAppPdf(shareBirdId, true, 'whatsapp');
+      else if (action === 'pdf_only') window.StudNative.shareBirdWhatsAppPdf(shareBirdId, false, 'whatsapp');
+      else if (action === 'save_pdf') window.StudNative.shareBirdWhatsAppPdf(shareBirdId, true, 'downloads');
+      else if (action === 'text_photo') {
+        const r = parseJsonSafe(window.StudNative.shareBirdWhatsAppText(shareBirdId, true, ''), {});
+        if (r && r.ok === false) toast(r.error);
+      } else if (action === 'text_only') {
+        const r = parseJsonSafe(window.StudNative.shareBirdWhatsAppText(shareBirdId, false, phone), {});
+        if (r && r.ok === false) toast(r.error);
+      } else if (action === 'all_photos') {
+        const r = parseJsonSafe(window.StudNative.shareBirdAllPhotosWhatsApp(shareBirdId), {});
+        if (r && r.ok === false) toast(r.error || 'Nenhuma foto encontrada.');
+      }
+      return;
+    }
+
+    // iOS / PWA / Desktop fallback
+    try {
+      if (action === 'pdf_photos') {
+        showProgress(40, 'Gerando PDF oficial + fotos...');
+        const r = await window.StudIosAdapter.shareBirdPdf(shareBirdId, true, 'whatsapp');
+        hideProgress(); toast(r.message);
+      } else if (action === 'pdf_only') {
+        showProgress(40, 'Gerando PDF oficial...');
+        const r = await window.StudIosAdapter.shareBirdPdf(shareBirdId, false, 'whatsapp');
+        hideProgress(); toast(r.message);
+      } else if (action === 'save_pdf') {
+        showProgress(40, 'Gerando PDF para salvar...');
+        const r = await window.StudIosAdapter.shareBirdPdf(shareBirdId, true, 'downloads');
+        hideProgress(); toast(r.message);
+      } else if (action === 'text_photo') {
+        const r = await window.StudIosAdapter.shareBirdPhotoWithText(shareBirdId, 'primary');
+        toast(r.message);
+      } else if (action === 'text_only') {
+        const bird = await Api.getBirdFull(shareBirdId);
+        const text = window.StudIosAdapter.formatBirdWhatsAppText(bird);
+        const r = await window.StudIosAdapter.shareTextWhatsApp(text, phone);
+        toast(r.message);
+      } else if (action === 'all_photos') {
+        const r = await window.StudIosAdapter.shareBirdPhotoWithText(shareBirdId, 'all');
+        toast(r.message);
+      }
+    } catch (e) {
+      hideProgress();
+      toast('Erro ao compartilhar: ' + (e.message || e), 3800);
+    }
+  };
+
+  // ==================== Bulk Ninhada ====================
+  window.openBulkModal = async function () {
+    appSettings = await Api.getSettings();
+    $('bRaca').value = appSettings.default_raca || 'Galo Mura';
+    $('bNasc').value = todayIso();
+    openModal('bulkModal');
+  };
+
+  window.submitBulkNinhada = async function () {
+    const count = parseInt($('bCount').value, 10) || 0;
+    if (count < 1 || count > 500) {
+      toast('Informe uma quantidade entre 1 e 500 aves.');
+      return;
+    }
+    closeModal('bulkModal');
+    showProgress(35, `Criando ${count} fichas do lote...`);
+    try {
+      const res = await Api.bulkCreateNinhada({
+        count,
+        sexo: $('bSexo').value,
+        raca_linhagem: $('bRaca').value.trim(),
+        nascimento: $('bNasc').value.trim(),
+        postura_eclosao: $('bPostura').value.trim(),
+        cor_plumagem: $('bCor').value.trim(),
+        nome_prefix: $('bNomePrefix').value.trim(),
+        anilha_prefix: $('bAnilhaPrefix').value.trim(),
+        pai_nome: $('bPai').value.trim(),
+        avo_pat_m: $('bAvoPatM').value.trim(),
+        avo_pat_f: $('bAvoPatF').value.trim(),
+        mae_nome: $('bMae').value.trim(),
+        avo_mat_m: $('bAvoMatM').value.trim(),
+        avo_mat_f: $('bAvoMatF').value.trim()
+      });
+      hideProgress();
+      if (res && res.ok) {
+        toast(`${res.created} fichas criadas (${res.firstCodigo} até ${res.lastCodigo})!`, 4200);
+        await loadRacas();
+        refreshHome();
+        if (currentTab === 'book') refreshBook(true);
+      } else {
+        toast((res && res.error) || 'Erro ao criar lote.');
+      }
+    } catch (e) {
+      hideProgress();
+      toast('Erro: ' + (e.message || e));
+    }
+  };
+
+  // ==================== Export Book ====================
+  function currentExportFilter() {
+    return {
+      situacao: $('expSituacao').value,
+      raca: $('expRaca').value
+    };
+  }
+
+  async function refreshExportView() {
+    await loadRacas();
+    await refreshExportCount();
+  }
+
+  window.refreshExportCount = async function () {
+    const cnt = await Api.countFilteredBirds(currentExportFilter());
+    $('exportCountPill').textContent = cnt === 1 ? '1 ficha selecionada' : `${cnt.toLocaleString('pt-BR')} fichas selecionadas`;
+  };
+
+  window.runExportBookPdf = async function (target) {
+    const filter = currentExportFilter();
+    const includePhotos = $('expIncludePhotos').checked;
+    const mode = $('expCompact').checked ? 'compact' : 'full';
+    if (isAndroid) {
+      window.StudNative.exportBookPdf(JSON.stringify(filter), includePhotos, mode, target);
+      return;
+    }
+    try {
+      showProgress(5, 'Preparando Livro em PDF...');
+      const r = await window.StudIosAdapter.exportBookPdf(filter, includePhotos, mode, target, (pct, msg) => showProgress(pct, msg));
+      hideProgress();
+      toast(r.message || 'Livro exportado!', 3800);
+    } catch (e) {
+      hideProgress();
+      toast(e.message || 'Erro ao exportar PDF.', 3800);
+    }
+  };
+
+  window.runExportCsv = async function (target) {
+    const filter = currentExportFilter();
+    if (isAndroid) {
+      window.StudNative.exportBookCsv(JSON.stringify(filter), target);
+      return;
+    }
+    try {
+      showProgress(10, 'Gerando planilha Excel/CSV...');
+      const r = await window.StudIosAdapter.exportBookCsv(filter, target, (pct, msg) => showProgress(pct, msg));
+      hideProgress();
+      toast(r.message || 'Planilha gerada!');
+    } catch (e) {
+      hideProgress();
+      toast(e.message || 'Erro ao exportar planilha.');
+    }
+  };
+
+  window.runExportBackup = async function (target) {
+    const includePhotos = $('expBackupPhotos').checked;
+    if (isAndroid) {
+      window.StudNative.exportBackupZip(includePhotos, target);
+      return;
+    }
+    try {
+      showProgress(10, 'Gerando backup completo (.JSON)...');
+      const r = await window.StudIosAdapter.exportBackupJson(includePhotos, target, (pct, msg) => showProgress(pct, msg));
+      hideProgress();
+      toast(r.message || 'Backup salvo!');
+    } catch (e) {
+      hideProgress();
+      toast(e.message || 'Erro ao gerar backup.');
+    }
+  };
+
+  window.runImportBackup = function () {
+    if (isAndroid) {
+      window.StudNative.importBackupZip();
+    } else {
+      $('webBackupInput').value = '';
+      $('webBackupInput').click();
+    }
+  };
+
+  // ==================== CPF + Alphanumeric Auth Gate ====================
+  function maskCpfDigits(raw) {
+    const d = String(raw || '').replace(/\D/g, '').slice(0, 11);
+    if (d.length <= 3) return d;
+    if (d.length <= 6) return d.slice(0, 3) + '.' + d.slice(3);
+    if (d.length <= 9) return d.slice(0, 3) + '.' + d.slice(3, 6) + '.' + d.slice(6);
+    return d.slice(0, 3) + '.' + d.slice(3, 6) + '.' + d.slice(6, 9) + '-' + d.slice(9, 11);
+  }
+
+  function isValidCpfClient(raw) {
+    const d = String(raw || '').replace(/\D/g, '');
+    if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+    let s1 = 0;
+    for (let i = 0; i < 9; i++) s1 += Number(d[i]) * (10 - i);
+    let r1 = (s1 * 10) % 11; if (r1 === 10) r1 = 0;
+    if (r1 !== Number(d[9])) return false;
+    let s2 = 0;
+    for (let i = 0; i < 10; i++) s2 += Number(d[i]) * (11 - i);
+    let r2 = (s2 * 10) % 11; if (r2 === 10) r2 = 0;
+    return r2 === Number(d[10]);
+  }
+
+  function maskCpfForDisplay(raw) {
+    const d = String(raw || '').replace(/\D/g, '');
+    if (d.length !== 11) return String(raw || '—');
+    return `${d.slice(0, 3)}.***.***-${d.slice(9, 11)}`;
+  }
+
+  function showAuthError(msg, elId) {
+    const el = $(elId || 'authError');
+    if (!el) return;
+    if (msg) {
+      el.textContent = msg;
+      el.classList.add('show');
+    } else {
+      el.textContent = '';
+      el.classList.remove('show');
+    }
+  }
+
+  window.onCpfInput = function (input, statusId) {
+    input.value = maskCpfDigits(input.value);
+    if (!statusId) return;
+    const st = $(statusId);
+    const digits = input.value.replace(/\D/g, '');
+    if (digits.length === 0) {
+      st.textContent = '';
+      st.className = 'cpf-status';
+    } else if (digits.length < 11) {
+      st.textContent = `Digite os 11 dígitos (${digits.length}/11)`;
+      st.className = 'cpf-status';
+    } else if (isValidCpfClient(digits)) {
+      st.textContent = '✓ CPF válido';
+      st.className = 'cpf-status ok';
+    } else {
+      st.textContent = '✕ CPF inválido — verifique os números';
+      st.className = 'cpf-status err';
+    }
+  };
+
+  window.togglePwdVisibility = function (inputId, btn) {
+    const inp = $(inputId);
+    if (!inp) return;
+    if (inp.type === 'password') {
+      inp.type = 'text';
+      btn.textContent = '🙈';
+    } else {
+      inp.type = 'password';
+      btn.textContent = '👁';
+    }
+  };
+
+  window.updateRegPwdRules = function () {
+    const p1 = $('regPwd').value || '';
+    const p2 = $('regPwdConfirm').value || '';
+    const setRule = (id, ok, txt) => {
+      const el = $(id);
+      if (!el) return;
+      el.classList.toggle('ok', ok);
+      el.textContent = (ok ? '✓ ' : '○ ') + txt;
+    };
+    setRule('ruleLen', p1.length >= 6 && p1.length <= 64, 'Mínimo de 6 caracteres');
+    setRule('ruleLetter', /[A-Za-z]/.test(p1), 'Contém letras (A–Z)');
+    setRule('ruleDigit', /[0-9]/.test(p1), 'Contém números (0–9)');
+    setRule('ruleMatch', p1.length > 0 && p1 === p2, 'Senhas conferem');
+  };
+
+  window.switchAuthTab = function (tab) {
+    showAuthError('');
+    const isLogin = (tab === 'login');
+    $('authTabLogin').classList.toggle('active', isLogin);
+    $('authTabRegister').classList.toggle('active', !isLogin);
+    $('authLoginForm').style.display = isLogin ? 'block' : 'none';
+    $('authRegisterForm').style.display = isLogin ? 'none' : 'block';
+  };
+
+  function showAuthGate(defaultTab) {
+    currentUser = null;
+    document.body.classList.add('auth-locked');
+    $('authGate').classList.remove('hidden');
+    showAuthError('');
+    switchAuthTab(defaultTab || 'login');
+  }
+
+  async function unlockAppForUser(user) {
+    currentUser = user;
+    $('authGate').classList.add('hidden');
+    document.body.classList.remove('auth-locked');
+    updateAccountPanel();
+    appSettings = await Api.getSettings();
+    await loadRacas();
+    switchTab('home');
+  }
+
+  function updateAccountPanel() {
+    if (!currentUser) return;
+    const masked = 'CPF: ' + maskCpfForDisplay(currentUser.cpf);
+    $('accUserName').textContent = currentUser.nome || 'Usuário';
+    $('accUserCpf').textContent = masked;
+    const sn = $('sideUserName');
+    const sc = $('sideUserCpf');
+    if (sn) sn.textContent = currentUser.nome || 'Usuário';
+    if (sc) sc.textContent = masked;
+  }
+
+  window.submitLogin = async function (e) {
+    e.preventDefault();
+    showAuthError('');
+    const cpf = $('loginCpf').value;
+    const password = $('loginPwd').value;
+    const keepLoggedIn = $('loginKeep').checked;
+    const res = await Api.loginUser({ cpf, password, keepLoggedIn });
+    if (!res || !res.ok) {
+      showAuthError((res && res.error) || 'Falha ao entrar.');
+      return;
+    }
+    $('loginPwd').value = '';
+    toast(`Bem-vindo, ${res.user.nome.split(' ')[0]}!`);
+    await unlockAppForUser(res.user);
+  };
+
+  window.submitRegister = async function (e) {
+    e.preventDefault();
+    showAuthError('');
+    const nome = $('regNome').value.trim();
+    const cpf = $('regCpf').value;
+    const password = $('regPwd').value;
+    const confirmPwd = $('regPwdConfirm').value;
+    const keepLoggedIn = $('regKeep').checked;
+
+    if (nome.length < 3) { showAuthError('Informe seu nome completo.'); return; }
+    if (!isValidCpfClient(cpf)) { showAuthError('Informe um CPF válido (11 dígitos).'); return; }
+    if (password.length < 6 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+      showAuthError('A senha deve ter no mínimo 6 caracteres, com letras e números.');
+      return;
+    }
+    if (password !== confirmPwd) { showAuthError('As senhas digitadas não conferem.'); return; }
+
+    const res = await Api.registerUser({ nome, cpf, password, keepLoggedIn });
+    if (!res || !res.ok) {
+      showAuthError((res && res.error) || 'Erro ao criar conta.');
+      return;
+    }
+    $('regPwd').value = '';
+    $('regPwdConfirm').value = '';
+    toast('Conta criada com sucesso!');
+    await unlockAppForUser(res.user);
+  };
+
+  window.doLogout = async function () {
+    await Api.logoutUser();
+    toast('Você saiu da sua conta.');
+    showAuthGate('login');
+  };
+
+  window.openChangePwdModal = function () {
+    $('chgCurPwd').value = '';
+    $('chgNewPwd').value = '';
+    $('chgConfPwd').value = '';
+    showAuthError('', 'chgPwdError');
+    openModal('changePwdModal');
+  };
+
+  window.submitChangePassword = async function () {
+    if (!currentUser) return;
+    showAuthError('', 'chgPwdError');
+    const currentPassword = $('chgCurPwd').value;
+    const newPassword = $('chgNewPwd').value;
+    const conf = $('chgConfPwd').value;
+    if (newPassword !== conf) {
+      showAuthError('A confirmação da nova senha não confere.', 'chgPwdError');
+      return;
+    }
+    const res = await Api.changePassword({ cpf: currentUser.cpf, currentPassword, newPassword });
+    if (!res || !res.ok) {
+      showAuthError((res && res.error) || 'Não foi possível alterar a senha.', 'chgPwdError');
+      return;
+    }
+    closeModal('changePwdModal');
+    toast('Senha alterada com sucesso!');
+  };
+
+  window.openDeleteAccountModal = function () {
+    $('delAccPwd').value = '';
+    $('delAccWipeBirds').checked = false;
+    showAuthError('', 'delAccError');
+    openModal('deleteAccModal');
+  };
+
+  window.submitDeleteAccount = async function () {
+    if (!currentUser) return;
+    showAuthError('', 'delAccError');
+    const currentPassword = $('delAccPwd').value;
+    const wipeAllBirds = $('delAccWipeBirds').checked;
+    const res = await Api.deleteAccount({ cpf: currentUser.cpf, currentPassword, wipeAllBirds });
+    if (!res || !res.ok) {
+      showAuthError((res && res.error) || 'Não foi possível excluir a conta.', 'delAccError');
+      return;
+    }
+    closeModal('deleteAccModal');
+    toast(wipeAllBirds ? 'Conta e dados excluídos do aparelho.' : 'Conta excluída com sucesso.', 3600);
+    const st = await Api.getAuthStatus();
+    showAuthGate(st.hasUsers ? 'login' : 'register');
+  };
+
+  // ==================== Settings ====================
+  async function loadSettingsForm() {
+    updateAccountPanel();
+    appSettings = await Api.getSettings();
+    $('setPrefix').value = appSettings.codigo_prefix || 'GBG-';
+    $('setNextSeq').value = appSettings.next_seq || '1';
+    $('setRaca').value = appSettings.default_raca || 'Galo Mura';
+    $('setResp').value = appSettings.default_responsavel || '';
+    $('setCidade').value = appSettings.criatorio_cidade || '';
+    $('setTelefone').value = appSettings.criatorio_telefone || '';
+    $('nextCodigoPreview').textContent = await Api.peekNextCodigo();
+  }
+
+  window.saveSettingsForm = async function () {
+    appSettings = await Api.saveSettings({
+      codigo_prefix: $('setPrefix').value.trim(),
+      next_seq: $('setNextSeq').value.trim(),
+      default_raca: $('setRaca').value.trim() || 'Galo Mura',
+      default_responsavel: $('setResp').value.trim(),
+      criatorio_cidade: $('setCidade').value.trim(),
+      criatorio_telefone: $('setTelefone').value.trim()
+    });
+    $('nextCodigoPreview').textContent = await Api.peekNextCodigo();
+    toast('Configurações salvas!');
+  };
+
+  // ==================== Events & Boot ====================
+  function bindEvents() {
+    $('bookSearch').addEventListener('input', (e) => {
+      const val = e.target.value;
+      $('bookSearchClear').style.display = val ? 'inline-block' : 'none';
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        bookState.query = val.trim();
+        refreshBook(true);
+      }, 220);
+    });
+
+    document.querySelectorAll('#sitChips .chip-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        bookState.situacao = btn.dataset.sit;
+        document.querySelectorAll('#sitChips .chip-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        refreshBook(true);
+      });
+    });
+
+    $('filterSexo').addEventListener('change', (e) => { bookState.sexo = e.target.value; refreshBook(true); });
+    $('filterRaca').addEventListener('change', (e) => { bookState.raca = e.target.value; refreshBook(true); });
+    $('filterSort').addEventListener('change', (e) => { bookState.sortBy = e.target.value; refreshBook(true); });
+
+    // Web/iOS file inputs for camera, gallery, backup restore
+    const handlePhotoInput = async (e) => {
+      const files = e.target.files;
+      if (!files || !files.length || !pendingWebPhotoAction) return;
+      try {
+        showProgress(40, 'Otimizando e salvando foto...');
+        const list = await window.StudIosAdapter.addPhotoFiles(pendingWebPhotoAction, files);
+        hideProgress();
+        ficha.fotos = list;
+        renderFichaPhotos();
+        toast(files.length > 1 ? `${files.length} fotos adicionadas!` : 'Foto adicionada!');
+      } catch (err) {
+        hideProgress();
+        toast('Erro ao salvar foto: ' + (err.message || err));
+      }
+    };
+    $('webCameraInput').addEventListener('change', handlePhotoInput);
+    $('webGalleryInput').addEventListener('change', handlePhotoInput);
+
+    $('webBackupInput').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        showProgress(35, 'Restaurando backup...');
+        const res = await window.StudIosAdapter.restoreBackupJsonFile(file);
+        window.__onBackupRestored(res);
+      } catch (err) {
+        hideProgress();
+        toast('Erro ao restaurar: ' + (err.message || err), 3800);
+      }
+    });
+  }
+
+  async function init() {
+    $('platformBadge').textContent = isAndroid ? 'ANDROID' : (isIosNative ? 'iOS APP' : 'iOS / WEB');
+    if (!isAndroid) {
+      $('backupFormatHint').textContent = 'Backup completo em arquivo .JSON (inclui fichas, configurações e opcionalmente todas as fotos).';
+    }
+    bindEvents();
+
+    // Register Service Worker only on standard HTTPS/localhost PWA (not Android virtual host)
+    if (!isAndroid && !isIosNative && 'serviceWorker' in navigator &&
+        (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    const auth = await Api.getAuthStatus();
+    if (auth && auth.loggedIn && auth.user) {
+      await unlockAppForUser(auth.user);
+    } else {
+      showAuthGate(auth && auth.hasUsers ? 'login' : 'register');
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

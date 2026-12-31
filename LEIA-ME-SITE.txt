@@ -1,0 +1,35 @@
+============================================================
+STUD GB GOLD — VERSÃO SITE (DESKTOP + TABLET + CELULAR)
+Livro de Registro • Plantel Galo Mura
+============================================================
+
+O que vem neste site:
+- index.html      -> Página inicial oficial (portal Stud GB Gold)
+- sistema.html    -> Sistema Web completo (login CPF + senha alfanumérica,
+                     fichas editáveis, fotos, PDF, WhatsApp, CSV e backup)
+- privacidade.html -> Política de Privacidade pronta para a Google Play Store
+
+------------------------------------------------------------
+1) ABRIR NO SEU COMPUTADOR AGORA MESMO
+------------------------------------------------------------
+Execute no PowerShell:
+  powershell -NoProfile -ExecutionPolicy Bypass -File "..\scripts\abrir-site-local.ps1"
+
+Ele abre automaticamente em: http://127.0.0.1:8080/
+
+------------------------------------------------------------
+2) PUBLICAR NA INTERNET GRÁTIS (EM 1 MINUTO)
+------------------------------------------------------------
+1. Descompacte o arquivo "Stud-GB-Gold-Site-Web.zip".
+2. Acesse https://app.netlify.com/drop (ou Cloudflare Pages / Vercel / GitHub Pages).
+3. Arraste a pasta descompactada para a página.
+4. Pronto! Você ganha um link HTTPS oficial que:
+   - Abre a página inicial no PC e celular
+   - Abre o sistema completo em: https://SEU-LINK/sistema.html
+   - Funciona como app instalável no iPhone (Safari -> Compartilhar -> Adicionar à Tela de Início)
+   - Já deixa a URL da Política de Privacidade pronta para colar no Google Play Console:
+     https://SEU-LINK/privacidade.html
+
+Observação: no modo offline, cada navegador armazena seus dados e fotos
+em IndexedDB local (alta capacidade). Use "Exportar -> Salvar Backup"
+sempre que quiser transferir seu livro para outro computador ou celular.

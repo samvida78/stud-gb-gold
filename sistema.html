@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Stud GB Gold — Livro de Registro</title>
+  <meta name="theme-color" content="#0B192C" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Stud GB Gold" />
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="desktop-web.css" />
+</head>
+<body class="auth-locked">
+  <!-- ==================== AUTH GATE (LOGIN / CRIAR CONTA COM CPF) ==================== -->
+  <div id="authGate" class="auth-gate">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="img/logo-emblema.png" alt="Stud GB Gold" />
+        <h1>STUD GB GOLD</h1>
+        <p>Livro de Registro • Plantel Galo Mura</p>
+      </div>
+
+      <div class="auth-tabs">
+        <button id="authTabLogin" class="auth-tab active" type="button" onclick="switchAuthTab('login')">Entrar</button>
+        <button id="authTabRegister" class="auth-tab" type="button" onclick="switchAuthTab('register')">Criar Conta</button>
+      </div>
+
+      <div id="authError" class="auth-error"></div>
+
+      <!-- LOGIN FORM -->
+      <form id="authLoginForm" onsubmit="submitLogin(event)">
+        <div class="dark-field">
+          <label for="loginCpf">CPF</label>
+          <input id="loginCpf" type="text" inputmode="numeric" maxlength="14" placeholder="000.000.000-00" autocomplete="username" oninput="onCpfInput(this)" />
+        </div>
+        <div class="dark-field">
+          <label for="loginPwd">Senha Alfanumérica</label>
+          <div class="pwd-wrap">
+            <input id="loginPwd" type="password" placeholder="Digite sua senha (letras e números)" autocomplete="current-password" />
+            <button class="pwd-eye" type="button" aria-label="Mostrar senha" onclick="togglePwdVisibility('loginPwd', this)">👁</button>
+          </div>
+        </div>
+        <label class="auth-check">
+          <input id="loginKeep" type="checkbox" checked />
+          <span>Manter conectado neste aparelho</span>
+        </label>
+        <button class="btn btn-gold btn-block" type="submit">Entrar no Sistema</button>
+      </form>
+
+      <!-- REGISTER FORM -->
+      <form id="authRegisterForm" style="display:none;" onsubmit="submitRegister(event)">
+        <div class="dark-field">
+          <label for="regNome">Nome Completo</label>
+          <input id="regNome" type="text" placeholder="Seu nome completo" autocomplete="name" />
+        </div>
+        <div class="dark-field">
+          <label for="regCpf">CPF</label>
+          <input id="regCpf" type="text" inputmode="numeric" maxlength="14" placeholder="000.000.000-00" oninput="onCpfInput(this, 'regCpfStatus')" />
+          <span id="regCpfStatus" class="cpf-status"></span>
+        </div>
+        <div class="dark-field">
+          <label for="regPwd">Criar Senha Alfanumérica</label>
+          <div class="pwd-wrap">
+            <input id="regPwd" type="password" placeholder="Ex.: Gold2026" autocomplete="new-password" oninput="updateRegPwdRules()" />
+            <button class="pwd-eye" type="button" aria-label="Mostrar senha" onclick="togglePwdVisibility('regPwd', this)">👁</button>
+          </div>
+        </div>
+        <div class="dark-field">
+          <label for="regPwdConfirm">Confirmar Senha</label>
+          <div class="pwd-wrap">
+            <input id="regPwdConfirm" type="password" placeholder="Repita a senha" autocomplete="new-password" oninput="updateRegPwdRules()" />
+            <button class="pwd-eye" type="button" aria-label="Mostrar senha" onclick="togglePwdVisibility('regPwdConfirm', this)">👁</button>
+          </div>
+        </div>
+        <ul class="pwd-rules">
+          <li id="ruleLen">○ Mínimo de 6 caracteres</li>
+          <li id="ruleLetter">○ Contém letras (A–Z)</li>
+          <li id="ruleDigit">○ Contém números (0–9)</li>
+          <li id="ruleMatch">○ Senhas conferem</li>
+        </ul>
+        <label class="auth-check">
+          <input id="regKeep" type="checkbox" checked />
+          <span>Manter conectado neste aparelho</span>
+        </label>
+        <button class="btn btn-gold btn-block" type="submit">Criar Conta e Entrar</button>
+      </form>
+
+      <div class="auth-footer">
+        <div>🔒 Dados e senha criptografados 100% offline neste aparelho.</div>
+        <button type="button" onclick="openModal('privacyModal')">Política de Privacidade</button>
+        <div style="margin-top:6px;"><a href="index.html" style="color:#a5b4c8;text-decoration:none;font-size:11.5px;">← Voltar para o Site</a></div>
+      </div>
+    </div>
+  </div>
+
+  <aside class="desktop-sidebar">
+    <div class="side-brand">
+      <img src="img/logo-emblema.png" alt="Stud GB Gold" />
+      <div>
+        <strong>STUD GB GOLD</strong>
+        <span>Livro • Galo Mura</span>
+      </div>
+    </div>
+    <div class="side-user">
+      <strong id="sideUserName">Usuário</strong>
+      <span id="sideUserCpf">CPF: —</span>
+    </div>
+    <nav class="side-nav">
+      <button class="side-nav-item active" type="button" data-tab="home" onclick="switchTab('home')">🏠 Início (Painel)</button>
+      <button class="side-nav-item" type="button" data-tab="book" onclick="switchTab('book')">📖 Livro de Registro</button>
+      <button class="side-nav-item" type="button" data-tab="export" onclick="switchTab('export')">📤 Exportar Livro</button>
+      <button class="side-nav-item" type="button" data-tab="settings" onclick="switchTab('settings')">⚙️ Ajustes e Conta</button>
+    </nav>
+    <div class="side-actions">
+      <button class="btn btn-gold btn-sm btn-block" type="button" onclick="openNewFicha()">＋ Nova Ficha</button>
+      <button class="btn btn-outline-gold btn-sm btn-block" type="button" onclick="openBulkModal()">🥚 Lote / Ninhada</button>
+    </div>
+    <div class="side-footer">
+      <a class="side-link" href="index.html">← Página Inicial (Site)</a>
+      <a class="side-link" href="privacidade.html">📄 Política de Privacidade</a>
+    </div>
+  </aside>
+
+  <header class="app-header">
+    <div class="header-brand">
+      <img src="img/logo-emblema.png" alt="Stud GB Gold" class="header-logo" />
+      <div class="header-titles">
+        <div class="header-title">STUD GB GOLD</div>
+        <div class="header-sub" id="headerSub">Livro de Registro • Galo Mura</div>
+      </div>
+    </div>
+    <span class="header-badge" id="platformBadge">OFFLINE</span>
+  </header>
+
+  <main class="main-content">
+    <!-- ==================== VIEW: INÍCIO ==================== -->
+    <section id="view-home" class="view active">
+      <div class="hero-card">
+        <img src="img/logo-emblema.png" alt="Emblema Stud GB Gold" class="hero-seal" />
+        <div class="hero-text">
+          <h1>STUD GB GOLD</h1>
+          <p>Livro de Registro • Plantel Galo Mura</p>
+          <span class="hero-pill" id="heroTotalPill">0 aves registradas</span>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card highlight">
+          <div class="kpi-num" id="kpiTotal">0</div>
+          <div class="kpi-label">Total de Aves</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-num" id="kpiPlantel">0</div>
+          <div class="kpi-label">No Plantel</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-num" id="kpiMachos">0</div>
+          <div class="kpi-label">Machos</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-num" id="kpiFemeas">0</div>
+          <div class="kpi-label">Fêmeas</div>
+        </div>
+      </div>
+
+      <div class="quick-grid">
+        <button class="quick-btn primary" type="button" onclick="openNewFicha()">
+          <span class="q-icon">＋</span>
+          <span>Nova Ficha</span>
+        </button>
+        <button class="quick-btn" type="button" onclick="openBulkModal()">
+          <span class="q-icon">🥚</span>
+          <span>Lote / Ninhada</span>
+        </button>
+        <button class="quick-btn" type="button" onclick="switchTab('export')">
+          <span class="q-icon">📘</span>
+          <span>Exportar Livro</span>
+        </button>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3 class="panel-title">Situação do Plantel</h3>
+          <span class="helper-text" id="kpiPhotosLabel" style="margin:0;">0 fotos salvas</span>
+        </div>
+        <div class="sit-row">
+          <div class="sit-chip" onclick="filterAndOpenBook('Venda')">
+            <strong id="sitVenda">0</strong><span>Venda</span>
+          </div>
+          <div class="sit-chip" onclick="filterAndOpenBook('Empréstimo')">
+            <strong id="sitEmprestimo">0</strong><span>Empréstimo</span>
+          </div>
+          <div class="sit-chip" onclick="filterAndOpenBook('Transferência')">
+            <strong id="sitTransferencia">0</strong><span>Transferência</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" id="panelVaccines">
+        <div class="panel-head">
+          <h3 class="panel-title">Próximas Doses / Vacinação</h3>
+        </div>
+        <div id="upcomingVaccinesList">
+          <p class="helper-text">Nenhuma dose futura registrada ainda.</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3 class="panel-title">Últimas Fichas Atualizadas</h3>
+          <button class="panel-link" type="button" onclick="switchTab('book')">Ver Livro →</button>
+        </div>
+        <div id="recentBirdsList" class="bird-list"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: LIVRO (PLANTEL 10.000+) ==================== -->
+    <section id="view-book" class="view">
+      <div class="search-bar-wrap">
+        <div class="search-input-box">
+          <span>🔍</span>
+          <input id="bookSearch" type="search" placeholder="Buscar nome, código, anilha, pai, mãe, comprador..." autocomplete="off" />
+          <button id="bookSearchClear" class="search-clear" type="button" style="display:none;" onclick="clearBookSearch()">✕</button>
+        </div>
+        <div class="filter-scroll" id="sitChips">
+          <button class="chip-btn active" type="button" data-sit="Todas">Todas</button>
+          <button class="chip-btn" type="button" data-sit="Plantel">Plantel</button>
+          <button class="chip-btn" type="button" data-sit="Venda">Venda</button>
+          <button class="chip-btn" type="button" data-sit="Empréstimo">Empréstimo</button>
+          <button class="chip-btn" type="button" data-sit="Transferência">Transferência</button>
+          <button class="chip-btn" type="button" data-sit="Óbito">Óbito</button>
+        </div>
+        <div class="filter-select-row">
+          <select id="filterSexo" aria-label="Filtrar por sexo">
+            <option value="Todos">Todos os sexos</option>
+            <option value="Macho">Machos</option>
+            <option value="Fêmea">Fêmeas</option>
+          </select>
+          <select id="filterRaca" aria-label="Filtrar por linhagem">
+            <option value="Todas">Todas linhagens</option>
+          </select>
+          <select id="filterSort" aria-label="Ordenar">
+            <option value="updated">Mais recentes</option>
+            <option value="codigo">Código (A–Z)</option>
+            <option value="codigo_desc">Código (Z–A)</option>
+            <option value="nome">Nome (A–Z)</option>
+            <option value="nascimento">Nascimento</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="list-meta">
+        <span id="bookCountLabel">0 fichas encontradas</span>
+        <button class="panel-link" type="button" onclick="openBulkModal()">+ Lote / Ninhada</button>
+      </div>
+
+      <div id="bookList" class="bird-list"></div>
+      <div style="margin-top:12px;">
+        <button id="btnLoadMore" class="btn btn-outline-gold btn-block" type="button" style="display:none;" onclick="loadMoreBirds()">
+          Carregar mais 50 fichas
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: FICHA EDITÁVEL ==================== -->
+    <section id="view-ficha" class="view">
+      <div class="ficha-topbar">
+        <button class="btn btn-ghost btn-sm" type="button" onclick="closeFicha()">← Voltar</button>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-wa btn-sm" type="button" onclick="openShareSheet()">WhatsApp</button>
+          <button class="btn btn-gold btn-sm" type="button" onclick="saveCurrentFicha()">Salvar</button>
+        </div>
+      </div>
+
+      <div class="ficha-sheet">
+        <div class="ficha-header">
+          <img src="img/logo-emblema.png" alt="Stud GB Gold" />
+          <h2>STUD GB GOLD</h2>
+          <p>Ficha de Pedigree e Controle de Plantel</p>
+        </div>
+
+        <!-- FOTOS DA AVE -->
+        <div class="ficha-section" style="margin-top:4px;">
+          <div class="ficha-sec-title">
+            <span>Fotos da Ave</span>
+            <span id="fichaPhotoCount" style="font-size:11px;color:#5d6675;">0 fotos</span>
+          </div>
+          <div class="photo-hero-row">
+            <div class="photo-main-box" id="fichaMainPhotoBox" onclick="openPrimaryPhotoLightbox()">
+              <span class="ph-empty">Sem foto principal</span>
+            </div>
+            <div class="photo-actions">
+              <button class="btn btn-navy btn-sm" type="button" onclick="triggerCapturePhoto()">📷 Tirar Foto</button>
+              <button class="btn btn-outline-navy btn-sm" type="button" onclick="triggerPickPhotos()">🖼️ Adicionar da Galeria</button>
+              <div style="font-size:11px;color:#5d6675;line-height:1.25;">Toque em qualquer foto para definir principal, legenda ou enviar no WhatsApp.</div>
+            </div>
+          </div>
+          <div class="photo-strip" id="fichaPhotoStrip"></div>
+        </div>
+
+        <!-- 1. IDENTIFICAÇÃO E NINHADA -->
+        <div class="ficha-section">
+          <div class="ficha-sec-title"><span>1. Identificação e Ninhada</span></div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="fNome">Nome</label>
+              <input id="fNome" type="text" placeholder="Ex.: Imperador Mura" />
+            </div>
+            <div class="field">
+              <label for="fRaca">Raça / Linhagem</label>
+              <input id="fRaca" type="text" list="listRacas" placeholder="Ex.: Galo Mura" />
+            </div>
+          </div>
+
+          <div class="form-grid two" style="margin-top:10px;">
+            <div class="field">
+              <label>Sexo</label>
+              <div class="seg-group" id="fSexoGroup">
+                <button class="seg-btn" type="button" data-val="Macho" onclick="selectSexo('Macho')">Macho</button>
+                <button class="seg-btn" type="button" data-val="Fêmea" onclick="selectSexo('Fêmea')">Fêmea</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="fNasc">Nasc.</label>
+              <input id="fNasc" type="date" />
+            </div>
+          </div>
+
+          <div class="form-grid two" style="margin-top:10px;">
+            <div class="field">
+              <label for="fAnilha">Anilha / Dedo</label>
+              <input id="fAnilha" type="text" placeholder="Ex.: AN-104 / Dedo Dir." />
+            </div>
+            <div class="field">
+              <label for="fCodigo">Código Ind.</label>
+              <input id="fCodigo" type="text" placeholder="Automático (ex.: GBG-00001)" />
+            </div>
+          </div>
+
+          <div class="form-grid two" style="margin-top:10px;">
+            <div class="field">
+              <label for="fPostura">Postura / Eclosão</label>
+              <input id="fPostura" type="text" placeholder="Ex.: Ninhada 04 • 12/03/2026" />
+            </div>
+            <div class="field">
+              <label for="fCor">Cor / Plumagem</label>
+              <input id="fCor" type="text" list="listCores" placeholder="Ex.: Caboclo, Preto, Carijó..." />
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. GENEALOGIA -->
+        <div class="ficha-section">
+          <div class="ficha-sec-title"><span>2. Genealogia</span></div>
+
+          <div class="gen-block">
+            <div class="gen-head">
+              <strong>Linha Paterna (PAI)</strong>
+              <button class="btn btn-outline-navy btn-sm" type="button" onclick="openParentPicker('Macho')">🔍 Buscar Reprodutor (Pai)</button>
+            </div>
+            <div class="field" style="margin-bottom:8px;">
+              <label for="fPai">PAI</label>
+              <input id="fPai" type="text" placeholder="Nome ou código do Reprodutor" oninput="clearParentIdIfChanged('pai')" />
+            </div>
+            <div class="form-grid two">
+              <div class="field">
+                <label for="fAvoPatM">Avô Pat.</label>
+                <input id="fAvoPatM" type="text" placeholder="Avô paterno" />
+              </div>
+              <div class="field">
+                <label for="fAvoPatF">Avó Pat.</label>
+                <input id="fAvoPatF" type="text" placeholder="Avó paterna" />
+              </div>
+            </div>
+          </div>
+
+          <div class="gen-block">
+            <div class="gen-head">
+              <strong>Linha Materna (MÃE)</strong>
+              <button class="btn btn-outline-navy btn-sm" type="button" onclick="openParentPicker('Fêmea')">🔍 Buscar Matriz (Mãe)</button>
+            </div>
+            <div class="field" style="margin-bottom:8px;">
+              <label for="fMae">MÃE</label>
+              <input id="fMae" type="text" placeholder="Nome ou código da Matriz" oninput="clearParentIdIfChanged('mae')" />
+            </div>
+            <div class="form-grid two">
+              <div class="field">
+                <label for="fAvoMatM">Avô Mat.</label>
+                <input id="fAvoMatM" type="text" placeholder="Avô materno" />
+              </div>
+              <div class="field">
+                <label for="fAvoMatF">Avó Mat.</label>
+                <input id="fAvoMatF" type="text" placeholder="Avó materna" />
+              </div>
+            </div>
+          </div>
+
+          <div id="fichaFilhosWrap" style="display:none;margin-top:8px;">
+            <label style="font-size:11px;font-weight:700;color:#0b192c;text-transform:uppercase;display:block;margin-bottom:5px;">
+              Descendentes Registrados (<span id="fichaFilhosCount">0</span>)
+            </label>
+            <div id="fichaFilhosList"></div>
+          </div>
+        </div>
+
+        <!-- 3. CONTROLE SANITÁRIO E VACINAÇÃO -->
+        <div class="ficha-section">
+          <div class="ficha-sec-title">
+            <span>3. Controle Sanitário e Vacinação</span>
+            <button class="btn btn-navy btn-sm" type="button" onclick="addSanitarioRow()">+ Linha</button>
+          </div>
+          <div class="quick-chip-bar" id="vacQuickChips">
+            <button class="q-light-chip" type="button" onclick="addSanitarioRow('Newcastle')">Newcastle</button>
+            <button class="q-light-chip" type="button" onclick="addSanitarioRow('Bouba Aviária')">Bouba Aviária</button>
+            <button class="q-light-chip" type="button" onclick="addSanitarioRow('Gumboro')">Gumboro</button>
+            <button class="q-light-chip" type="button" onclick="addSanitarioRow('Coriza Infecciosa')">Coriza</button>
+            <button class="q-light-chip" type="button" onclick="addSanitarioRow('Marek')">Marek</button>
+            <button class="q-light-chip" type="button" onclick="addSanitarioRow('Vermifugação')">Vermifugação</button>
+            <button class="q-light-chip" type="button" onclick="addSanitarioRow('Complexo Vitamínico')">Vitamina</button>
+            <button class="q-light-chip" type="button" onclick="addSanitarioRow('Antiparasitário')">Antiparasitário</button>
+          </div>
+          <div id="sanitarioRows"></div>
+        </div>
+
+        <!-- 4. PESAGEM E ACOMPANHAMENTO -->
+        <div class="ficha-section">
+          <div class="ficha-sec-title">
+            <span>4. Pesagem e Acompanhamento</span>
+            <span id="latestWeightBadge" style="font-size:11px;color:#9a7b1c;font-weight:700;"></span>
+          </div>
+          <div id="pesagensRows"></div>
+          <button class="btn btn-outline-navy btn-sm btn-block" type="button" onclick="addPesagemRow()">+ Adicionar Pesagem</button>
+        </div>
+
+        <!-- 5. MOVIMENTAÇÃO E OBSERVAÇÕES -->
+        <div class="ficha-section">
+          <div class="ficha-sec-title"><span>5. Movimentação e Observações</span></div>
+          <div class="field" style="margin-bottom:10px;">
+            <label>Situação</label>
+            <div class="seg-group" id="fSituacaoGroup">
+              <button class="seg-btn" type="button" data-val="Plantel" onclick="selectSituacao('Plantel')">Plantel</button>
+              <button class="seg-btn" type="button" data-val="Venda" onclick="selectSituacao('Venda')">Venda</button>
+              <button class="seg-btn" type="button" data-val="Empréstimo" onclick="selectSituacao('Empréstimo')">Empréstimo</button>
+              <button class="seg-btn" type="button" data-val="Transferência" onclick="selectSituacao('Transferência')">Transferência</button>
+              <button class="seg-btn" type="button" data-val="Óbito" onclick="selectSituacao('Óbito')">Óbito</button>
+            </div>
+          </div>
+
+          <div class="form-grid two">
+            <div class="field">
+              <label for="fMovData">Data</label>
+              <input id="fMovData" type="date" />
+            </div>
+            <div class="field">
+              <label for="fDestino">Destino / Comprador</label>
+              <input id="fDestino" type="text" placeholder="Nome / Cidade / Contato" />
+            </div>
+          </div>
+
+          <div class="field" style="margin-top:10px;">
+            <label for="fResp">Assinatura do Responsável</label>
+            <input id="fResp" type="text" placeholder="Nome do responsável" />
+          </div>
+
+          <div class="field" style="margin-top:10px;">
+            <label for="fObs">Observações Adicionais</label>
+            <textarea id="fObs" rows="3" placeholder="Anotações gerais de manejo, postura, plumagem, evolução..."></textarea>
+          </div>
+        </div>
+
+        <div class="ficha-footer-note">STUD GB GOLD • LIVRO DE REGISTRO INDIVIDUAL DE PLANTEL</div>
+      </div>
+
+      <div class="ficha-actions-grid">
+        <button class="btn btn-gold full" type="button" onclick="saveCurrentFicha()">💾 Salvar Ficha</button>
+        <button class="btn btn-wa" type="button" onclick="openShareSheet()">📲 Enviar no WhatsApp</button>
+        <button class="btn btn-navy" type="button" id="btnDuplicateSibling" onclick="duplicateCurrentAsSibling()">👥 Duplicar Irmão</button>
+        <button class="btn btn-danger full" type="button" id="btnDeleteFicha" onclick="deleteCurrentFicha()" style="display:none;">🗑️ Excluir Ficha</button>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: EXPORTAR LIVRO ==================== -->
+    <section id="view-export" class="view">
+      <div class="panel">
+        <div class="export-cover-row">
+          <img src="img/capa-stud-gb-gold.jpg" alt="Capa Livro de Registro" class="export-cover-thumb" />
+          <div>
+            <h3 class="panel-title" style="font-size:15px;">Exportar Livro Inteiro</h3>
+            <p class="helper-text">Exporte seu Livro de Registro completo (capa oficial + resumo + todas as fichas) ou filtre por situação e linhagem.</p>
+            <div class="hero-pill" id="exportCountPill" style="margin-top:8px;">0 fichas selecionadas</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3 class="panel-title">Filtro da Exportação</h3></div>
+        <div class="form-grid two">
+          <div class="dark-field">
+            <label for="expSituacao">Situação</label>
+            <select id="expSituacao" onchange="refreshExportCount()">
+              <option value="Todas">Livro Completo (Todas)</option>
+              <option value="Plantel">Somente Plantel</option>
+              <option value="Venda">Somente Venda</option>
+              <option value="Empréstimo">Somente Empréstimo</option>
+              <option value="Transferência">Somente Transferência</option>
+              <option value="Óbito">Somente Óbito</option>
+            </select>
+          </div>
+          <div class="dark-field">
+            <label for="expRaca">Raça / Linhagem</label>
+            <select id="expRaca" onchange="refreshExportCount()">
+              <option value="Todas">Todas as linhagens</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3 class="panel-title">1. Livro em PDF Oficial</h3></div>
+        <div class="toggle-row">
+          <span>Layout <strong>Compacto</strong> (2 fichas/página paisagem)</span>
+          <input id="expCompact" type="checkbox" />
+        </div>
+        <div class="toggle-row">
+          <span>Incluir foto principal em cada ficha</span>
+          <input id="expIncludePhotos" type="checkbox" checked />
+        </div>
+        <div class="export-btn-row three">
+          <button class="btn btn-wa btn-sm" type="button" onclick="runExportBookPdf('whatsapp')">WhatsApp</button>
+          <button class="btn btn-gold btn-sm" type="button" onclick="runExportBookPdf('share')">Compartilhar</button>
+          <button class="btn btn-navy btn-sm" type="button" onclick="runExportBookPdf('downloads')">Downloads</button>
+        </div>
+        <p class="helper-text" id="expPdfHint" style="margin-top:8px;">Dica: para livros muito grandes (milhares de aves), o modo Compacto ou sem fotos gera um PDF muito mais leve.</p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3 class="panel-title">2. Planilha Excel / CSV</h3></div>
+        <p class="helper-text">Exporta todas as colunas (identificação, genealogia, vacinas, pesagens e movimentação) em formato compatível com Excel brasileiro.</p>
+        <div class="export-btn-row">
+          <button class="btn btn-wa btn-sm" type="button" onclick="runExportCsv('whatsapp')">Enviar WhatsApp</button>
+          <button class="btn btn-gold btn-sm" type="button" onclick="runExportCsv('downloads')">Salvar Planilha</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3 class="panel-title">3. Backup Completo e Restauração</h3></div>
+        <div class="toggle-row">
+          <span>Incluir todas as fotos no backup</span>
+          <input id="expBackupPhotos" type="checkbox" checked />
+        </div>
+        <div class="export-btn-row">
+          <button class="btn btn-gold btn-sm" type="button" onclick="runExportBackup('downloads')">Salvar Backup</button>
+          <button class="btn btn-wa btn-sm" type="button" onclick="runExportBackup('whatsapp')">Enviar WhatsApp</button>
+        </div>
+        <button class="btn btn-outline-gold btn-block btn-sm" type="button" style="margin-top:9px;" onclick="runImportBackup()">
+          ♻️ Restaurar Backup
+        </button>
+        <p class="helper-text" id="backupFormatHint">No Android gera arquivo .ZIP com banco SQLite + fotos. No iOS/Navegador gera backup .JSON completo.</p>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: AJUSTES ==================== -->
+    <section id="view-settings" class="view">
+      <div class="panel">
+        <div class="panel-head"><h3 class="panel-title">Conta e Segurança</h3></div>
+        <div class="account-box">
+          <strong id="accUserName">Usuário</strong>
+          <span id="accUserCpf">CPF: —</span>
+        </div>
+        <div class="export-btn-row" style="margin-top:0;">
+          <button class="btn btn-navy btn-sm" type="button" onclick="openChangePwdModal()">🔑 Alterar Senha</button>
+          <button class="btn btn-outline-gold btn-sm" type="button" onclick="doLogout()">🚪 Sair da Conta</button>
+        </div>
+        <button class="btn btn-danger btn-block btn-sm" type="button" style="margin-top:8px;" onclick="openDeleteAccountModal()">
+          🗑️ Excluir Minha Conta
+        </button>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3 class="panel-title">Configurações do Criatório</h3></div>
+        <div class="dark-field">
+          <label for="setPrefix">Prefixo do Código Ind.</label>
+          <input id="setPrefix" type="text" placeholder="Ex.: GBG-" />
+        </div>
+        <div class="dark-field">
+          <label for="setNextSeq">Próximo Número Sequencial</label>
+          <input id="setNextSeq" type="number" min="1" placeholder="1" />
+          <p class="helper-text">Próximo código sugerido: <strong id="nextCodigoPreview">GBG-00001</strong></p>
+        </div>
+        <div class="dark-field">
+          <label for="setRaca">Raça / Linhagem Padrão</label>
+          <input id="setRaca" type="text" placeholder="Galo Mura" />
+        </div>
+        <div class="dark-field">
+          <label for="setResp">Responsável Padrão (Assinatura)</label>
+          <input id="setResp" type="text" placeholder="Seu nome ou criatório" />
+        </div>
+        <div class="dark-field">
+          <label for="setCidade">Cidade / UF</label>
+          <input id="setCidade" type="text" placeholder="Ex.: Belo Horizonte - MG" />
+        </div>
+        <div class="dark-field">
+          <label for="setTelefone">Telefone / WhatsApp do Criatório</label>
+          <input id="setTelefone" type="tel" placeholder="(00) 00000-0000" />
+        </div>
+        <button class="btn btn-gold btn-block" type="button" onclick="saveSettingsForm()">💾 Salvar Configurações</button>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3 class="panel-title">Sobre o Aplicativo</h3></div>
+        <p class="helper-text" id="aboutPlatformText">Stud GB Gold — Livro de Registro v1.1.0. Desenvolvido para alto volume (10.000+ aves) de Galo Mura com login por CPF, operação 100% offline, fotos por ficha e compartilhamento via WhatsApp.</p>
+        <button class="btn btn-ghost btn-sm btn-block" type="button" style="margin-top:8px;" onclick="openModal('privacyModal')">📄 Ver Política de Privacidade</button>
+      </div>
+    </section>
+  </main>
+
+  <button id="fabNew" class="fab" type="button" onclick="openNewFicha()">＋ Nova Ficha</button>
+
+  <nav class="bottom-nav">
+    <button class="nav-item active" type="button" data-tab="home" onclick="switchTab('home')">
+      <span class="nav-ic">🏠</span><span>Início</span>
+    </button>
+    <button class="nav-item" type="button" data-tab="book" onclick="switchTab('book')">
+      <span class="nav-ic">📖</span><span>Livro</span>
+    </button>
+    <button class="nav-item" type="button" data-tab="export" onclick="switchTab('export')">
+      <span class="nav-ic">📤</span><span>Exportar</span>
+    </button>
+    <button class="nav-item" type="button" data-tab="settings" onclick="switchTab('settings')">
+      <span class="nav-ic">⚙️</span><span>Ajustes</span>
+    </button>
+  </nav>
+
+  <!-- ==================== MODAL: WHATSAPP SHARE SHEET ==================== -->
+  <div id="shareModal" class="modal-backdrop" onclick="backdropClose(event, 'shareModal')">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3 class="sheet-title">Enviar Ficha via WhatsApp</h3>
+        <button class="sheet-close" type="button" onclick="closeModal('shareModal')">✕</button>
+      </div>
+      <p class="helper-text" id="shareBirdLabel" style="margin-bottom:10px;"></p>
+      <div class="dark-field">
+        <label for="sharePhone">WhatsApp direto (opcional, só para texto)</label>
+        <input id="sharePhone" type="tel" placeholder="DDD + número (ex.: 31999998888)" />
+      </div>
+      <button class="share-option wa" type="button" onclick="shareBirdAction('pdf_photos')">
+        <span class="so-ic">📄</span>
+        <div><strong>PDF Oficial + Fotos (WhatsApp)</strong><span>Ficha completa no modelo Stud GB Gold + galeria</span></div>
+      </button>
+      <button class="share-option wa" type="button" onclick="shareBirdAction('pdf_only')">
+        <span class="so-ic">📋</span>
+        <div><strong>PDF Oficial (1 Página Leve)</strong><span>Ideal para envio rápido sem anexar galeria</span></div>
+      </button>
+      <button class="share-option wa" type="button" onclick="shareBirdAction('text_photo')">
+        <span class="so-ic">💬</span>
+        <div><strong>Texto Formatado + Foto Principal</strong><span>Resumo completo para colar/enviar no chat</span></div>
+      </button>
+      <button class="share-option" type="button" onclick="shareBirdAction('text_only')">
+        <span class="so-ic">📲</span>
+        <div><strong>Somente Texto (suporta número direto)</strong><span>Abre conversa direta se informou telefone acima</span></div>
+      </button>
+      <button class="share-option" type="button" onclick="shareBirdAction('all_photos')">
+        <span class="so-ic">🖼️</span>
+        <div><strong>Enviar Todas as Fotos da Ficha</strong><span>Envia a galeria da ave junto com os dados</span></div>
+      </button>
+      <button class="share-option" type="button" onclick="shareBirdAction('save_pdf')">
+        <span class="so-ic">⬇️</span>
+        <div><strong>Salvar PDF no Aparelho</strong><span>Guarda a ficha oficial em Downloads / Arquivos</span></div>
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PARENT PICKER ==================== -->
+  <div id="parentModal" class="modal-backdrop" onclick="backdropClose(event, 'parentModal')">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3 class="sheet-title" id="parentModalTitle">Buscar Reprodutor</h3>
+        <button class="sheet-close" type="button" onclick="closeModal('parentModal')">✕</button>
+      </div>
+      <div class="dark-field">
+        <input id="parentSearchInput" type="search" placeholder="Buscar por nome, código ou anilha..." oninput="runParentSearch()" />
+      </div>
+      <div id="parentSearchResults" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: BULK NINHADA ==================== -->
+  <div id="bulkModal" class="modal-backdrop" onclick="backdropClose(event, 'bulkModal')">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3 class="sheet-title">Registrar Lote / Ninhada</h3>
+        <button class="sheet-close" type="button" onclick="closeModal('bulkModal')">✕</button>
+      </div>
+      <p class="helper-text" style="margin-bottom:10px;">Crie até 500 fichas de uma só vez compartilhando linhagem, pais, avós e postura com códigos sequenciais.</p>
+      <div class="form-grid two">
+        <div class="dark-field">
+          <label for="bCount">Quantidade de Aves (1–500)</label>
+          <input id="bCount" type="number" min="1" max="500" value="10" />
+        </div>
+        <div class="dark-field">
+          <label for="bSexo">Sexo (opcional)</label>
+          <select id="bSexo">
+            <option value="">Indefinido</option>
+            <option value="Macho">Macho</option>
+            <option value="Fêmea">Fêmea</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-grid two">
+        <div class="dark-field">
+          <label for="bRaca">Raça / Linhagem</label>
+          <input id="bRaca" type="text" list="listRacas" />
+        </div>
+        <div class="dark-field">
+          <label for="bNasc">Data de Nascimento</label>
+          <input id="bNasc" type="date" />
+        </div>
+      </div>
+      <div class="form-grid two">
+        <div class="dark-field">
+          <label for="bPostura">Postura / Eclosão</label>
+          <input id="bPostura" type="text" placeholder="Ex.: Ninhada 12" />
+        </div>
+        <div class="dark-field">
+          <label for="bCor">Cor / Plumagem</label>
+          <input id="bCor" type="text" list="listCores" />
+        </div>
+      </div>
+      <div class="form-grid two">
+        <div class="dark-field">
+          <label for="bNomePrefix">Prefixo do Nome (opcional)</label>
+          <input id="bNomePrefix" type="text" placeholder="Ex.: Pintinho N12" />
+        </div>
+        <div class="dark-field">
+          <label for="bAnilhaPrefix">Prefixo da Anilha (opcional)</label>
+          <input id="bAnilhaPrefix" type="text" placeholder="Ex.: N12-" />
+        </div>
+      </div>
+      <div class="dark-field">
+        <label for="bPai">PAI (Reprodutor)</label>
+        <input id="bPai" type="text" placeholder="Nome / código do pai" />
+      </div>
+      <div class="form-grid two">
+        <div class="dark-field">
+          <label for="bAvoPatM">Avô Pat.</label>
+          <input id="bAvoPatM" type="text" />
+        </div>
+        <div class="dark-field">
+          <label for="bAvoPatF">Avó Pat.</label>
+          <input id="bAvoPatF" type="text" />
+        </div>
+      </div>
+      <div class="dark-field">
+        <label for="bMae">MÃE (Matriz)</label>
+        <input id="bMae" type="text" placeholder="Nome / código da mãe" />
+      </div>
+      <div class="form-grid two">
+        <div class="dark-field">
+          <label for="bAvoMatM">Avô Mat.</label>
+          <input id="bAvoMatM" type="text" />
+        </div>
+        <div class="dark-field">
+          <label for="bAvoMatF">Avó Mat.</label>
+          <input id="bAvoMatF" type="text" />
+        </div>
+      </div>
+      <button class="btn btn-gold btn-block" type="button" onclick="submitBulkNinhada()">🚀 Gerar Fichas do Lote</button>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PHOTO LIGHTBOX ==================== -->
+  <div id="photoModal" class="modal-backdrop center" onclick="backdropClose(event, 'photoModal')">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3 class="sheet-title" id="photoModalTitle">Foto da Ave</h3>
+        <button class="sheet-close" type="button" onclick="closeModal('photoModal')">✕</button>
+      </div>
+      <img id="lightboxImg" src="" alt="Foto" class="lightbox-img" />
+      <div class="dark-field">
+        <label for="photoCaptionInput">Legenda da foto</label>
+        <div style="display:flex;gap:6px;">
+          <input id="photoCaptionInput" type="text" placeholder="Ex.: Perfil esquerdo, postura..." />
+          <button class="btn btn-gold btn-sm" type="button" onclick="savePhotoCaption()">OK</button>
+        </div>
+      </div>
+      <div class="export-btn-row">
+        <button class="btn btn-navy btn-sm" type="button" id="btnSetPrimaryPhoto" onclick="makeCurrentPhotoPrimary()">★ Foto Principal</button>
+        <button class="btn btn-wa btn-sm" type="button" onclick="shareCurrentPhotoWa()">WhatsApp</button>
+      </div>
+      <button class="btn btn-danger btn-block btn-sm" type="button" style="margin-top:8px;" onclick="deleteCurrentPhoto()">🗑️ Excluir Foto</button>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ALTERAR SENHA ==================== -->
+  <div id="changePwdModal" class="modal-backdrop center" onclick="backdropClose(event, 'changePwdModal')">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3 class="sheet-title">Alterar Senha</h3>
+        <button class="sheet-close" type="button" onclick="closeModal('changePwdModal')">✕</button>
+      </div>
+      <div id="chgPwdError" class="auth-error"></div>
+      <div class="dark-field">
+        <label for="chgCurPwd">Senha Atual</label>
+        <input id="chgCurPwd" type="password" autocomplete="current-password" />
+      </div>
+      <div class="dark-field">
+        <label for="chgNewPwd">Nova Senha Alfanumérica</label>
+        <input id="chgNewPwd" type="password" placeholder="Mín. 6 caracteres (letras e números)" autocomplete="new-password" />
+      </div>
+      <div class="dark-field">
+        <label for="chgConfPwd">Confirmar Nova Senha</label>
+        <input id="chgConfPwd" type="password" autocomplete="new-password" />
+      </div>
+      <button class="btn btn-gold btn-block" type="button" onclick="submitChangePassword()">Salvar Nova Senha</button>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: EXCLUIR CONTA ==================== -->
+  <div id="deleteAccModal" class="modal-backdrop center" onclick="backdropClose(event, 'deleteAccModal')">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3 class="sheet-title">Excluir Minha Conta</h3>
+        <button class="sheet-close" type="button" onclick="closeModal('deleteAccModal')">✕</button>
+      </div>
+      <p class="helper-text" style="color:#ffd1cb;margin-bottom:10px;">
+        Esta ação remove permanentemente seu login (CPF e senha) deste aparelho. Confirme sua senha para continuar.
+      </p>
+      <div id="delAccError" class="auth-error"></div>
+      <div class="dark-field">
+        <label for="delAccPwd">Sua Senha Atual</label>
+        <input id="delAccPwd" type="password" autocomplete="current-password" />
+      </div>
+      <label class="auth-check">
+        <input id="delAccWipeBirds" type="checkbox" />
+        <span>Apagar também todas as fichas e fotos deste aparelho</span>
+      </label>
+      <button class="btn btn-danger btn-block" type="button" onclick="submitDeleteAccount()">Confirmar Exclusão da Conta</button>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: POLÍTICA DE PRIVACIDADE ==================== -->
+  <div id="privacyModal" class="modal-backdrop center" onclick="backdropClose(event, 'privacyModal')">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3 class="sheet-title">Política de Privacidade</h3>
+        <button class="sheet-close" type="button" onclick="closeModal('privacyModal')">✕</button>
+      </div>
+      <div style="font-size:12.5px;color:#dce4ef;line-height:1.5;">
+        <p><strong style="color:#e8c95a;">Stud GB Gold — Livro de Registro</strong> funciona 100% offline. Não enviamos nem vendemos seus dados para servidores externos.</p>
+        <p><strong>CPF e Senha:</strong> utilizados exclusivamente para autenticar o acesso local ao aplicativo neste aparelho. A senha nunca é salva em texto puro — ela é protegida com hash criptográfico com salt (PBKDF2-HMAC-SHA256).</p>
+        <p><strong>Câmera e Fotos:</strong> usadas somente quando você escolhe anexar uma foto à ficha da ave. As imagens ficam armazenadas localmente no aparelho.</p>
+        <p><strong>Compartilhamento:</strong> fichas em PDF, texto, fotos, planilhas CSV ou backup só são compartilhados quando você aciona o envio via WhatsApp ou outro app.</p>
+        <p><strong>Exclusão de Conta e Dados:</strong> você pode excluir sua conta (e opcionalmente todas as fichas e fotos) a qualquer momento em <em>Ajustes → Excluir Minha Conta</em>.</p>
+      </div>
+      <button class="btn btn-gold btn-block btn-sm" type="button" style="margin-top:10px;" onclick="closeModal('privacyModal')">Entendi</button>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PROGRESS ==================== -->
+  <div id="progressModal" class="modal-backdrop center">
+    <div class="sheet" style="text-align:center;">
+      <h3 class="sheet-title" style="margin-bottom:4px;">Processando...</h3>
+      <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+      <p id="progressMsg" class="helper-text" style="color:#fff;">Aguarde...</p>
+    </div>
+  </div>
+
+  <!-- Hidden file inputs for iOS / WebView / Browser photo & backup -->
+  <input id="webCameraInput" type="file" accept="image/*" capture="environment" style="display:none;" />
+  <input id="webGalleryInput" type="file" accept="image/*" multiple style="display:none;" />
+  <input id="webBackupInput" type="file" accept=".json,application/json,.zip,application/zip" style="display:none;" />
+
+  <!-- Datalists (Galo Mura defaults + dynamic DB entries) -->
+  <datalist id="listRacas">
+    <option value="Galo Mura"></option>
+    <option value="Mura Puro"></option>
+    <option value="Mura Linhagem Stud GB Gold"></option>
+    <option value="Mura Nacional"></option>
+  </datalist>
+  <datalist id="listCores">
+    <option value="Caboclo"></option>
+    <option value="Preto"></option>
+    <option value="Branco"></option>
+    <option value="Carijó"></option>
+    <option value="Pardo"></option>
+    <option value="Cinza"></option>
+    <option value="Vermelho"></option>
+    <option value="Dourado"></option>
+    <option value="Pintado"></option>
+    <option value="Aço"></option>
+    <option value="Amarelo"></option>
+    <option value="Prateado"></option>
+  </datalist>
+  <datalist id="listManejo">
+    <option value="Desmame"></option>
+    <option value="Recria"></option>
+    <option value="Muda de Penas"></option>
+    <option value="Seleção de Reprodutor"></option>
+    <option value="Seleção de Matriz"></option>
+    <option value="Avaliação de Plantel"></option>
+  </datalist>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="ios-adapter.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
