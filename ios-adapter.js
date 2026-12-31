@@ -118,6 +118,32 @@
     return formatCodigo(s.codigo_prefix, s.next_seq);
   }
 
+  function recordPhotoUrl(f) {
+    if (!f) return '';
+    if (f.data_url) return f.data_url;
+    return cacheBlobUrl('p_' + f.id, f.blob);
+  }
+
+  function recordThumbUrl(f) {
+    if (!f) return '';
+    if (f.thumb_url) return f.thumb_url;
+    if (f.data_url) return f.data_url;
+    return cacheBlobUrl('t_' + f.id, f.thumb_blob || f.blob);
+  }
+
+  function recordToBlob(f) {
+    if (!f) return null;
+    if (f.blob) return f.blob;
+    if (f.data_url) {
+      const parts = String(f.data_url).split(',');
+      if (parts.length === 2) {
+        const mimeMatch = /data:([^;]+);/.exec(parts[0]);
+        return base64ToBlob(parts[1], mimeMatch ? mimeMatch[1] : 'image/jpeg');
+      }
+    }
+    return null;
+  }
+
   async function getPhotosForBird(db, birdId) {
     const tx = db.transaction('fotos', 'readonly');
     const idx = tx.objectStore('fotos').index('bird_id');
@@ -130,8 +156,8 @@
       caption: f.caption || '',
       is_primary: !!f.is_primary,
       created_at: f.created_at || 0,
-      photo_url: cacheBlobUrl('p_' + f.id, f.blob),
-      thumb_url: cacheBlobUrl('t_' + f.id, f.thumb_blob || f.blob)
+      photo_url: recordPhotoUrl(f),
+      thumb_url: recordThumbUrl(f)
     }));
   }
 
@@ -175,7 +201,7 @@
       let thumbUrl = '';
       if (b.primary_photo_id) {
         const f = await reqToPromise(db.transaction('fotos', 'readonly').objectStore('fotos').get(b.primary_photo_id));
-        if (f) thumbUrl = cacheBlobUrl('t_' + f.id, f.thumb_blob || f.blob);
+        if (f) thumbUrl = recordThumbUrl(f);
       }
       out.push(Object.assign({}, b, {
         situacao: b.situacao || 'Plantel',
@@ -188,6 +214,7 @@
 
   async function getDashboardStats() {
     const db = await openDb();
+    await ensureInitialPlantelSeed(db);
     const birds = await getAllStore(db, 'birds');
     const fotos = await getAllStore(db, 'fotos');
 
@@ -243,6 +270,7 @@
 
   async function listBirds(params) {
     const db = await openDb();
+    await ensureInitialPlantelSeed(db);
     const all = await getAllStore(db, 'birds');
     const filtered = sortBirds(applyFilter(all, params), params.sortBy || 'updated');
     const offset = Math.max(0, params.offset || 0);
@@ -332,7 +360,7 @@
     if (existing) record.id = existing.id;
 
     const tx = db.transaction(['birds', 'settings'], 'readwrite');
-    const newId = await reqToPromise(tx.objectStore('birds').put(record));
+    const putReq = tx.objectStore('birds').put(record);
     if (bumpSeq) {
       tx.objectStore('settings').put({
         key: 'next_seq',
@@ -340,6 +368,7 @@
       });
     }
     await txDone(tx);
+    const newId = putReq.result;
     return { ok: true, id: newId, codigo_ind: codigo };
   }
 
@@ -455,111 +484,159 @@
   }
 
   async function syncBirdPhotosMeta(db, birdId) {
-    const tx = db.transaction(['birds', 'fotos'], 'readwrite');
-    const bird = await reqToPromise(tx.objectStore('birds').get(Number(birdId)));
-    const idx = tx.objectStore('fotos').index('bird_id');
-    const fotos = await reqToPromise(idx.getAll(Number(birdId)));
+    const bid = Number(birdId);
+    const bird = await reqToPromise(db.transaction('birds', 'readonly').objectStore('birds').get(bid));
+    const fotos = await reqToPromise(db.transaction('fotos', 'readonly').objectStore('fotos').index('bird_id').getAll(bid));
     fotos.sort((a, b) => (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0) || a.id - b.id);
+
+    let needFixPrimary = false;
     if (fotos.length > 0 && !fotos[0].is_primary) {
       fotos[0].is_primary = true;
-      tx.objectStore('fotos').put(fotos[0]);
+      needFixPrimary = true;
     }
     if (bird) {
       bird.photo_count = fotos.length;
       bird.primary_photo_id = fotos.length > 0 ? fotos[0].id : null;
       bird.updated_at = Date.now();
+    }
+
+    const tx = db.transaction(['birds', 'fotos'], 'readwrite');
+    if (needFixPrimary) {
+      tx.objectStore('fotos').put(fotos[0]);
+    }
+    if (bird) {
       tx.objectStore('birds').put(bird);
     }
     await txDone(tx);
   }
 
-  function resizeImageFile(file, maxSide, quality) {
+  function readFileAsDataUrl(file) {
     return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        try {
-          let w = img.naturalWidth || img.width;
-          let h = img.naturalHeight || img.height;
-          const longest = Math.max(w, h);
-          if (longest > maxSide) {
-            const ratio = maxSide / longest;
-            w = Math.max(1, Math.round(w * ratio));
-            h = Math.max(1, Math.round(h * ratio));
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          canvas.toBlob((blob) => {
-            URL.revokeObjectURL(url);
-            if (!blob) reject(new Error('Falha ao comprimir imagem'));
-            else resolve(blob);
-          }, 'image/jpeg', quality);
-        } catch (err) {
-          URL.revokeObjectURL(url);
-          reject(err);
-        }
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error('Arquivo de imagem inválido'));
-      };
-      img.src = url;
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => reject(fr.error || new Error('Não foi possível ler o arquivo de foto.'));
+      fr.readAsDataURL(file);
     });
+  }
+
+  function loadImageFromSrc(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Formato de imagem não suportado pelo navegador.'));
+      img.src = src;
+    });
+  }
+
+  function drawScaledToCanvas(source, origW, origH, maxSide) {
+    let w = origW || 1;
+    let h = origH || 1;
+    const longest = Math.max(w, h);
+    if (longest > maxSide) {
+      const ratio = maxSide / longest;
+      w = Math.max(1, Math.round(w * ratio));
+      h = Math.max(1, Math.round(h * ratio));
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(source, 0, 0, w, h);
+    return canvas;
+  }
+
+  async function processPhotoFileToDataUrls(file) {
+    // 1. Try createImageBitmap (handles EXIF orientation & high-res photos cleanly)
+    if (typeof createImageBitmap === 'function') {
+      let bmp = null;
+      try {
+        bmp = await createImageBitmap(file);
+        const mainCanvas = drawScaledToCanvas(bmp, bmp.width, bmp.height, 1280);
+        const thumbCanvas = drawScaledToCanvas(mainCanvas, mainCanvas.width, mainCanvas.height, 320);
+        const mainDataUrl = mainCanvas.toDataURL('image/jpeg', 0.80);
+        const thumbDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.72);
+        return { mainDataUrl, thumbDataUrl };
+      } catch (e) {
+        // Fallback below
+      } finally {
+        if (bmp && typeof bmp.close === 'function') {
+          try { bmp.close(); } catch (e2) {}
+        }
+      }
+    }
+
+    // 2. Fallback via FileReader -> Image -> Canvas (universal on iOS Safari & older WebViews)
+    const rawDataUrl = await readFileAsDataUrl(file);
+    try {
+      const img = await loadImageFromSrc(rawDataUrl);
+      const mainCanvas = drawScaledToCanvas(img, img.naturalWidth || img.width, img.naturalHeight || img.height, 1280);
+      const thumbCanvas = drawScaledToCanvas(mainCanvas, mainCanvas.width, mainCanvas.height, 320);
+      return {
+        mainDataUrl: mainCanvas.toDataURL('image/jpeg', 0.80),
+        thumbDataUrl: thumbCanvas.toDataURL('image/jpeg', 0.72)
+      };
+    } catch (err) {
+      // 3. Last-resort fallback for unusual formats if small enough (<= 4MB)
+      if (file.size && file.size <= 4 * 1024 * 1024 && rawDataUrl.startsWith('data:image/')) {
+        return { mainDataUrl: rawDataUrl, thumbDataUrl: rawDataUrl };
+      }
+      throw new Error('Não foi possível processar esta imagem. Tente tirar a foto novamente ou usar JPEG/PNG.');
+    }
   }
 
   async function addPhotoFiles(birdId, fileList) {
     const db = await openDb();
+    const bid = Number(birdId);
+    if (!bid || bid <= 0) throw new Error('Salve a ficha antes de adicionar fotos.');
     const files = Array.from(fileList || []);
-    if (!files.length) return getPhotosForBird(db, birdId);
-    const existing = await getPhotosForBird(db, birdId);
+    if (!files.length) return getPhotosForBird(db, bid);
+    const existing = await getPhotosForBird(db, bid);
     let makePrimary = existing.length === 0;
 
     for (const file of files) {
-      const mainBlob = await resizeImageFile(file, 1280, 0.82);
-      const thumbBlob = await resizeImageFile(file, 320, 0.74);
+      const { mainDataUrl, thumbDataUrl } = await processPhotoFileToDataUrls(file);
       const tx = db.transaction('fotos', 'readwrite');
-      await reqToPromise(tx.objectStore('fotos').add({
-        bird_id: Number(birdId),
-        blob: mainBlob,
-        thumb_blob: thumbBlob,
+      tx.objectStore('fotos').add({
+        bird_id: bid,
+        data_url: mainDataUrl,
+        thumb_url: thumbDataUrl,
         caption: '',
         is_primary: makePrimary,
         created_at: Date.now()
-      }));
+      });
       await txDone(tx);
       makePrimary = false;
     }
-    await syncBirdPhotosMeta(db, birdId);
-    return getPhotosForBird(db, birdId);
+    await syncBirdPhotosMeta(db, bid);
+    return getPhotosForBird(db, bid);
   }
 
   async function setPrimaryPhoto(birdId, photoId) {
     const db = await openDb();
+    const bid = Number(birdId);
+    const pid = Number(photoId);
+    const arr = await reqToPromise(db.transaction('fotos', 'readonly').objectStore('fotos').index('bird_id').getAll(bid));
     const tx = db.transaction('fotos', 'readwrite');
     const st = tx.objectStore('fotos');
-    const arr = await reqToPromise(st.index('bird_id').getAll(Number(birdId)));
     arr.forEach((f) => {
-      f.is_primary = (Number(f.id) === Number(photoId));
+      f.is_primary = (Number(f.id) === pid);
       st.put(f);
     });
     await txDone(tx);
-    await syncBirdPhotosMeta(db, birdId);
-    return getPhotosForBird(db, birdId);
+    await syncBirdPhotosMeta(db, bid);
+    return getPhotosForBird(db, bid);
   }
 
   async function updatePhotoCaption(photoId, caption) {
     const db = await openDb();
-    const tx = db.transaction('fotos', 'readwrite');
-    const st = tx.objectStore('fotos');
-    const f = await reqToPromise(st.get(Number(photoId)));
+    const pid = Number(photoId);
+    const f = await reqToPromise(db.transaction('fotos', 'readonly').objectStore('fotos').get(pid));
     if (f) {
       f.caption = str(caption);
-      st.put(f);
+      const tx = db.transaction('fotos', 'readwrite');
+      tx.objectStore('fotos').put(f);
+      await txDone(tx);
     }
-    await txDone(tx);
     return { ok: true };
   }
 
@@ -1223,20 +1300,22 @@
       const fotos = await getAllStore(db, 'fotos');
       for (let i = 0; i < fotos.length; i++) {
         const f = fotos[i];
+        const b64 = f.data_url ? String(f.data_url).split(',')[1] : (f.blob ? await blobToBase64(f.blob) : '');
+        if (!b64) continue;
         fotosOut.push({
           id: f.id,
           bird_id: f.bird_id,
           caption: f.caption || '',
           is_primary: !!f.is_primary,
           created_at: f.created_at || 0,
-          data_b64: await blobToBase64(f.blob)
+          data_b64: b64
         });
         if (onProgress && i % 5 === 0) onProgress(Math.round((i / Math.max(1, fotos.length)) * 90), `Salvando foto ${i + 1} de ${fotos.length}...`);
       }
     }
     const payload = {
       app: 'Stud GB Gold',
-      version: '1.2.0',
+      version: '1.3.0',
       exportedAt: new Date().toISOString(),
       settings,
       birds,
@@ -1268,12 +1347,12 @@
     for (const b of data.birds) tx.objectStore('birds').put(b);
     if (Array.isArray(data.fotos)) {
       for (const f of data.fotos) {
-        const blob = base64ToBlob(f.data_b64, 'image/jpeg');
+        const dUrl = 'data:image/jpeg;base64,' + f.data_b64;
         tx.objectStore('fotos').put({
           id: f.id,
           bird_id: f.bird_id,
-          blob,
-          thumb_blob: blob,
+          data_url: dUrl,
+          thumb_url: dUrl,
           caption: f.caption || '',
           is_primary: !!f.is_primary,
           created_at: f.created_at || Date.now()
@@ -1518,15 +1597,27 @@
     await txDone(tx);
   }
 
+  function stripAccentsLower(s) {
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  }
+  function isAlanName(nome) {
+    return /\balan\b/.test(stripAccentsLower(nome));
+  }
+  function isDesignatedManagerName(nome) {
+    return /\b(rhuana|gustavo)\b/.test(stripAccentsLower(nome));
+  }
+
   async function normalizeUsersMigration(db) {
     const users = await getAllStore(db, 'users');
     if (!users.length) return users;
-    const hasMaster = users.some((u) => u.role === 'MASTER');
     let changed = false;
     users.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
-    users.forEach((u, idx) => {
+    users.forEach((u) => {
       if (!u.role) {
-        u.role = (!hasMaster && idx === 0) ? 'MASTER' : 'OPERADOR';
+        u.role = isAlanName(u.nome) ? 'MASTER' : (isDesignatedManagerName(u.nome) ? 'GERENTE' : 'OPERADOR');
+        changed = true;
+      } else if (u.role !== 'MASTER' && isDesignatedManagerName(u.nome) && u.role !== 'GERENTE') {
+        u.role = 'GERENTE';
         changed = true;
       }
       if (typeof u.active !== 'boolean') {
@@ -1534,10 +1625,14 @@
         changed = true;
       }
     });
-    if (!hasMaster && users.length > 0) {
-      users[0].role = 'MASTER';
-      users[0].active = true;
-      changed = true;
+    const hasMaster = users.some((u) => u.role === 'MASTER');
+    if (!hasMaster) {
+      const alan = users.find((u) => isAlanName(u.nome));
+      if (alan) {
+        alan.role = 'MASTER';
+        alan.active = true;
+        changed = true;
+      }
     }
     if (changed) {
       const tx = db.transaction('users', 'readwrite');
@@ -1592,9 +1687,21 @@
     if (pwdErr) return { ok: false, error: pwdErr };
 
     const db = await openDb();
+    await ensureInitialPlantelSeed(db);
     const users = await normalizeUsersMigration(db);
-    if (users.length > 0) {
-      return { ok: false, error: 'Cadastro público desativado. Somente o Administrador Master (Alan) pode cadastrar usuários.' };
+    const hasMaster = users.some((u) => u.role === 'MASTER');
+    const existsCpf = users.some((u) => u.cpf === cpf);
+    if (existsCpf) return { ok: false, error: 'Este CPF já possui cadastro neste aparelho. Use Entrar.' };
+
+    let assignedRole;
+    if (isAlanName(cleanName) && !hasMaster) {
+      assignedRole = 'MASTER';
+    } else if (isDesignatedManagerName(cleanName)) {
+      assignedRole = 'GERENTE';
+    } else if (users.length === 0) {
+      return { ok: false, error: 'O primeiro acesso Master é exclusivo de Alan (ou Gerentes Rhuana e Gustavo). Para outros usuários, solicite cadastro ao Master (Alan).' };
+    } else {
+      return { ok: false, error: 'Cadastro público desativado. Somente o Administrador Master (Alan) pode cadastrar outros usuários.' };
     }
 
     const salt = randomSaltHex();
@@ -1603,13 +1710,15 @@
     const tx = db.transaction(['users', 'settings'], 'readwrite');
     tx.objectStore('users').put({
       cpf, nome: cleanName, password_hash: hash, password_salt: salt,
-      role: 'MASTER', active: true, created_by: 'SETUP', created_at: now, last_login_at: now
+      role: assignedRole, active: true, created_by: 'SETUP', created_at: now, last_login_at: now
     });
     tx.objectStore('settings').put({ key: 'active_user_cpf', value: keepLoggedIn !== false ? cpf : '' });
     await txDone(tx);
     const s = await getSettings();
-    if (!s.default_responsavel) await saveSettings(Object.assign({}, s, { default_responsavel: cleanName }));
-    return { ok: true, user: { id: cpf, cpf, cpfFormatted: formatCpf(cpf), nome: cleanName, role: 'MASTER', active: true } };
+    if (assignedRole === 'MASTER' && !s.default_responsavel) {
+      await saveSettings(Object.assign({}, s, { default_responsavel: cleanName }));
+    }
+    return { ok: true, user: { id: cpf, cpf, cpfFormatted: formatCpf(cpf), nome: cleanName, role: assignedRole, active: true } };
   }
 
   async function loginUser({ cpf: rawCpf, password, keepLoggedIn }) {
@@ -1626,6 +1735,9 @@
     if (!ok) return { ok: false, error: 'Senha incorreta. Tente novamente.' };
 
     user.last_login_at = Date.now();
+    if (user.role !== 'MASTER' && isDesignatedManagerName(user.nome) && user.role !== 'GERENTE') {
+      user.role = 'GERENTE';
+    }
     const tx = db.transaction(['users', 'settings'], 'readwrite');
     tx.objectStore('users').put(user);
     tx.objectStore('settings').put({ key: 'active_user_cpf', value: keepLoggedIn !== false ? cpf : '' });
@@ -1714,7 +1826,8 @@
       if (!isValidCpf(cpf)) return { ok: false, error: 'CPF inválido. Verifique os 11 dígitos.' };
       const pwdErr = validateAlphanumericPassword(password);
       if (pwdErr) return { ok: false, error: pwdErr };
-      const safeRole = normalizeManagedRole(role);
+      let safeRole = (!role && isDesignatedManagerName(cleanName)) ? 'GERENTE' : normalizeManagedRole(role);
+      if (isDesignatedManagerName(cleanName) && safeRole === 'OPERADOR') safeRole = 'GERENTE';
 
       const exists = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(cpf));
       if (exists) return { ok: false, error: 'Este CPF já está cadastrado.' };
@@ -1744,9 +1857,10 @@
       if (!u) return { ok: false, error: 'Usuário não encontrado.' };
       if (u.role === 'MASTER') return { ok: false, error: 'A conta Master não pode ser bloqueada.' };
       u.active = !!active;
+      const curActiveCpf = await getActiveUserCpf();
       const tx = db.transaction(['users', 'settings'], 'readwrite');
       tx.objectStore('users').put(u);
-      if (!active && (await getActiveUserCpf()) === tCpf) {
+      if (!active && curActiveCpf === tCpf) {
         tx.objectStore('settings').put({ key: 'active_user_cpf', value: '' });
       }
       await txDone(tx);
@@ -1808,9 +1922,10 @@
       const u = await reqToPromise(db.transaction('users', 'readonly').objectStore('users').get(tCpf));
       if (!u) return { ok: false, error: 'Usuário não encontrado.' };
       if (u.role === 'MASTER') return { ok: false, error: 'A conta Master não pode ser excluída por aqui.' };
+      const curActiveCpf = await getActiveUserCpf();
       const tx = db.transaction(['users', 'settings'], 'readwrite');
       tx.objectStore('users').delete(tCpf);
-      if ((await getActiveUserCpf()) === tCpf) {
+      if (curActiveCpf === tCpf) {
         tx.objectStore('settings').put({ key: 'active_user_cpf', value: '' });
       }
       await txDone(tx);
@@ -1872,8 +1987,9 @@
         : bird.fotos.filter((f) => String(f.id) === String(photoIdOrAll) || (photoIdOrAll === 'primary' && f.is_primary));
       const picked = targetFoto.length ? targetFoto : [bird.fotos[0]];
       const raw = await reqToPromise(db.transaction('fotos', 'readonly').objectStore('fotos').get(picked[0].id));
-      if (!raw) return shareTextWhatsApp(text, '');
-      return shareBlobOrDownload(raw.blob, `StudGBGold_${bird.codigo_ind || bird.id}.jpg`, 'image/jpeg', text, 'whatsapp');
+      const shareBlob = recordToBlob(raw);
+      if (!shareBlob) return shareTextWhatsApp(text, '');
+      return shareBlobOrDownload(shareBlob, `StudGBGold_${bird.codigo_ind || bird.id}.jpg`, 'image/jpeg', text, 'whatsapp');
     },
     exportBookPdf,
     exportBookCsv,

@@ -785,27 +785,29 @@
   }
 
   window.triggerCapturePhoto = async function () {
-    const id = await ensureSavedForPhoto();
-    if (!id) return;
-    if (isAndroid) {
-      window.StudNative.capturePhoto(Number(id));
-    } else {
-      pendingWebPhotoAction = id;
+    if (!isAndroid) {
+      // Trigger picker synchronously inside user gesture (required by iOS Safari!)
+      pendingWebPhotoAction = ficha.id > 0 ? ficha.id : 'unsaved';
       $('webCameraInput').value = '';
       $('webCameraInput').click();
+      return;
     }
+    const id = await ensureSavedForPhoto();
+    if (!id) return;
+    window.StudNative.capturePhoto(Number(id));
   };
 
   window.triggerPickPhotos = async function () {
-    const id = await ensureSavedForPhoto();
-    if (!id) return;
-    if (isAndroid) {
-      window.StudNative.pickPhotos(Number(id));
-    } else {
-      pendingWebPhotoAction = id;
+    if (!isAndroid) {
+      // Trigger picker synchronously inside user gesture (required by iOS Safari!)
+      pendingWebPhotoAction = ficha.id > 0 ? ficha.id : 'unsaved';
       $('webGalleryInput').value = '';
       $('webGalleryInput').click();
+      return;
     }
+    const id = await ensureSavedForPhoto();
+    if (!id) return;
+    window.StudNative.pickPhotos(Number(id));
   };
 
   window.openPrimaryPhotoLightbox = function () {
@@ -1276,21 +1278,55 @@
     const tabs = $('authTabs');
     const banner = $('authMasterBanner');
     const restr = $('authRestrictedNote');
+    const btnDes = $('btnAuthDesignatedAccess');
+    const btnBack = $('btnBackToLogin');
     if (hasUsers === true || hasUsers === 'login') {
       if (tabs) tabs.style.display = 'none';
       if (banner) banner.style.display = 'none';
       if (restr) restr.style.display = 'block';
+      if (btnDes) btnDes.style.display = 'inline-flex';
+      if (btnBack) btnBack.style.display = 'inline-flex';
       $('authLoginForm').style.display = 'block';
       $('authRegisterForm').style.display = 'none';
     } else {
       if (tabs) tabs.style.display = 'none';
-      if (banner) banner.style.display = 'block';
+      if (banner) {
+        banner.style.display = 'block';
+        banner.textContent = '👑 CONFIGURAÇÃO INICIAL • MASTER (ALAN) OU GERENTES (RHUANA/GUSTAVO)';
+      }
       if (restr) restr.style.display = 'none';
+      if (btnDes) btnDes.style.display = 'none';
+      if (btnBack) btnBack.style.display = 'inline-flex';
       if (!$('regNome').value.trim()) $('regNome').value = 'Alan';
       $('authLoginForm').style.display = 'none';
       $('authRegisterForm').style.display = 'block';
     }
   }
+
+  window.openDesignatedFirstAccess = function () {
+    showAuthError('');
+    const banner = $('authMasterBanner');
+    if (banner) {
+      banner.style.display = 'block';
+      banner.textContent = '👑 PRIMEIRO ACESSO • ALAN (MASTER) / RHUANA & GUSTAVO (GERENTES)';
+    }
+    $('regNome').value = '';
+    $('authLoginForm').style.display = 'none';
+    $('authRegisterForm').style.display = 'block';
+    $('regNome').focus();
+  };
+
+  window.backToLoginForm = function () {
+    showAuthGate(true);
+  };
+
+  window.autoSuggestUserRole = function (val) {
+    const clean = String(val || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (/\b(rhuana|gustavo)\b/.test(clean)) {
+      const sel = $('cuRole');
+      if (sel) sel.value = 'GERENTE';
+    }
+  };
 
   async function unlockAppForUser(user) {
     currentUser = user;
@@ -1366,7 +1402,7 @@
     }
     $('regPwd').value = '';
     $('regPwdConfirm').value = '';
-    toast('Conta criada com sucesso!');
+    toast(`Conta criada (${roleLabel(res.user.role)})!`);
     await unlockAppForUser(res.user);
   };
 
@@ -1629,15 +1665,22 @@
       const files = e.target.files;
       if (!files || !files.length || !pendingWebPhotoAction) return;
       try {
+        let targetBirdId = pendingWebPhotoAction;
+        if (targetBirdId === 'unsaved' || !Number(targetBirdId)) {
+          targetBirdId = await ensureSavedForPhoto();
+          if (!targetBirdId) return;
+        }
         showProgress(40, 'Otimizando e salvando foto...');
-        const list = await window.StudIosAdapter.addPhotoFiles(pendingWebPhotoAction, files);
+        const list = await window.StudIosAdapter.addPhotoFiles(targetBirdId, files);
         hideProgress();
         ficha.fotos = list;
         renderFichaPhotos();
-        toast(files.length > 1 ? `${files.length} fotos adicionadas!` : 'Foto adicionada!');
+        toast(files.length > 1 ? `${files.length} fotos adicionadas!` : 'Foto adicionada com sucesso!');
       } catch (err) {
         hideProgress();
-        toast('Erro ao salvar foto: ' + (err.message || err));
+        toast('Erro ao salvar foto: ' + (err.message || err), 4200);
+      } finally {
+        pendingWebPhotoAction = null;
       }
     };
     $('webCameraInput').addEventListener('change', handlePhotoInput);
@@ -1657,17 +1700,114 @@
     });
   }
 
+  let _swReg = null;
+  let _reloadingForSw = false;
+
+  window.forceAppRefresh = async function () {
+    const btn = $('btnHeaderRefresh');
+    if (btn) btn.classList.add('spinning');
+    try {
+      if (_swReg && typeof _swReg.update === 'function') {
+        await _swReg.update().catch(() => {});
+        if (_swReg.waiting) {
+          _swReg.waiting.postMessage('SKIP_WAITING');
+        }
+      }
+      await loadRacas();
+      const stats = await Api.getDashboardStats();
+      if (currentTab === 'home') await refreshHome();
+      else if (currentTab === 'book') await refreshBook(true);
+      else if (currentTab === 'export') await refreshExportCount();
+      else if (currentTab === 'settings') await loadSettingsForm();
+      toast(`Atualizado! ${(stats.total || 0).toLocaleString('pt-BR')} fichas no livro.`);
+    } catch (e) {
+      toast('Erro ao atualizar: ' + (e.message || e));
+    } finally {
+      setTimeout(() => { if (btn) btn.classList.remove('spinning'); }, 500);
+    }
+  };
+
+  function setupPullToRefresh() {
+    const ind = $('ptrIndicator');
+    if (!ind) return;
+    let startY = 0;
+    let pulling = false;
+    let dist = 0;
+    const THRESHOLD = 72;
+
+    document.addEventListener('touchstart', (e) => {
+      if (document.body.classList.contains('auth-locked')) return;
+      if (document.querySelector('.modal-backdrop.open')) return;
+      if ((window.scrollY || document.documentElement.scrollTop || 0) <= 0 && e.touches && e.touches.length === 1) {
+        startY = e.touches[0].clientY;
+        pulling = true;
+        dist = 0;
+      } else {
+        pulling = false;
+      }
+    }, { passive: true });
+
+    document.addEventListener('touchmove', (e) => {
+      if (!pulling || !e.touches || !e.touches.length) return;
+      const dy = e.touches[0].clientY - startY;
+      if (dy <= 0) {
+        ind.classList.remove('visible');
+        ind.style.transform = 'translate(-50%, -120%)';
+        dist = 0;
+        return;
+      }
+      dist = Math.min(110, dy * 0.65);
+      ind.classList.add('visible');
+      ind.style.transform = `translate(-50%, ${Math.min(54, dist - 28)}px)`;
+      ind.textContent = dist >= THRESHOLD ? '↻ Solte para atualizar agora' : '↓ Puxe para atualizar';
+    }, { passive: true });
+
+    document.addEventListener('touchend', () => {
+      if (!pulling) return;
+      pulling = false;
+      if (dist >= THRESHOLD) {
+        ind.textContent = '↻ Atualizando...';
+        ind.style.transform = 'translate(-50%, 16px)';
+        window.forceAppRefresh().finally(() => {
+          setTimeout(() => {
+            ind.classList.remove('visible');
+            ind.style.transform = 'translate(-50%, -120%)';
+          }, 350);
+        });
+      } else {
+        ind.classList.remove('visible');
+        ind.style.transform = 'translate(-50%, -120%)';
+      }
+      dist = 0;
+    }, { passive: true });
+  }
+
   async function init() {
     $('platformBadge').textContent = isAndroid ? 'ANDROID' : (isIosNative ? 'iOS APP' : 'iOS / WEB');
     if (!isAndroid) {
-      $('backupFormatHint').textContent = 'Backup completo em arquivo .JSON (inclui fichas, configurações e opcionalmente todas as fotos).';
+      $('backupFormatHint').textContent = 'Backup completo em arquivo .JSON (inclui fichas, configurações, usuários e opcionalmente todas as fotos).';
     }
     bindEvents();
+    setupPullToRefresh();
 
-    // Register Service Worker only on standard HTTPS/localhost PWA (not Android virtual host)
+    // Register Service Worker with active update check (Network-First v1.3.0)
     if (!isAndroid && !isIosNative && 'serviceWorker' in navigator &&
         (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=1.3.0').then((reg) => {
+        _swReg = reg;
+        reg.update().catch(() => {});
+      }).catch(() => {});
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!_reloadingForSw) {
+          _reloadingForSw = true;
+          window.location.reload();
+        }
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && _swReg) {
+          _swReg.update().catch(() => {});
+        }
+      });
     }
 
     const auth = await Api.getAuthStatus();

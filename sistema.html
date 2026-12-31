@@ -10,8 +10,8 @@
   <meta name="apple-mobile-web-app-title" content="Stud GB Gold" />
   <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css" />
-  <link rel="stylesheet" href="desktop-web.css" />
+  <link rel="stylesheet" href="styles.css?v=1.3.0" />
+  <link rel="stylesheet" href="desktop-web.css?v=1.3.0" />
 </head>
 <body class="auth-locked">
   <!-- ==================== AUTH GATE (LOGIN / CRIAR CONTA COM CPF) ==================== -->
@@ -55,13 +55,17 @@
         <div id="authRestrictedNote" class="restricted-note" style="display:none;">
           🔒 Acesso restrito. Novos usuários são cadastrados e gerenciados exclusivamente pelo Administrador Master (<strong>Alan</strong>).
         </div>
+        <button id="btnAuthDesignatedAccess" class="btn btn-ghost btn-sm btn-block" type="button" style="margin-top:8px;" onclick="openDesignatedFirstAccess()">
+          Primeiro acesso: Alan (Master), Rhuana ou Gustavo (Gerentes)
+        </button>
       </form>
 
-      <!-- REGISTER FORM (ONLY INITIAL MASTER SETUP) -->
+      <!-- REGISTER FORM (MASTER ALAN OR DESIGNATED MANAGERS RHUANA / GUSTAVO) -->
       <form id="authRegisterForm" style="display:none;" onsubmit="submitRegister(event)">
         <div class="dark-field">
-          <label for="regNome">Nome Completo (Master)</label>
-          <input id="regNome" type="text" value="Alan" placeholder="Alan Santos Borges" autocomplete="name" />
+          <label for="regNome">Nome Completo</label>
+          <input id="regNome" type="text" value="Alan" placeholder="Alan, Rhuana ou Gustavo" autocomplete="name" />
+          <p class="helper-text" style="margin-top:4px;">Alan recebe perfil <strong>👑 MASTER</strong>. Rhuana e Gustavo recebem perfil <strong>GERENTE</strong> automaticamente.</p>
         </div>
         <div class="dark-field">
           <label for="regCpf">CPF</label>
@@ -93,6 +97,7 @@
           <span>Manter conectado neste aparelho</span>
         </label>
         <button class="btn btn-gold btn-block" type="submit">Criar Conta e Entrar</button>
+        <button id="btnBackToLogin" class="btn btn-ghost btn-sm btn-block" type="button" style="margin-top:8px;" onclick="backToLoginForm()">← Já tenho conta (Entrar)</button>
       </form>
 
       <div class="auth-footer">
@@ -103,6 +108,7 @@
     </div>
   </div>
 
+  <div id="ptrIndicator" class="ptr-indicator">↻ Puxe para atualizar...</div>
   <aside class="desktop-sidebar">
     <div class="side-brand">
       <img src="img/logo-emblema.png" alt="Stud GB Gold" />
@@ -141,7 +147,10 @@
         <div class="header-sub" id="headerSub">Livro de Registro • Galo Mura</div>
       </div>
     </div>
-    <span class="header-badge" id="platformBadge">OFFLINE</span>
+    <div class="header-right">
+      <button id="btnHeaderRefresh" class="header-refresh-btn" type="button" title="Atualizar dados e versão" aria-label="Atualizar" onclick="forceAppRefresh()">↻</button>
+      <span class="header-badge" id="platformBadge">OFFLINE</span>
+    </div>
   </header>
 
   <main class="main-content">
@@ -638,7 +647,7 @@
 
       <div class="panel">
         <div class="panel-head"><h3 class="panel-title">Sobre o Aplicativo</h3></div>
-        <p class="helper-text" id="aboutPlatformText">Stud GB Gold — Livro de Registro v1.2.0. Controle Master (Alan), login por CPF e senha alfanumérica, 29 fichas iniciais já cadastradas e capacidade para 10.000+ aves de Galo Mura.</p>
+        <p class="helper-text" id="aboutPlatformText">Stud GB Gold — Livro de Registro v1.3.0. Controle Master (Alan), Gerentes automáticos (Rhuana e Gustavo), login por CPF e senha alfanumérica, 29 fichas iniciais já cadastradas e atualização instantânea.</p>
         <button class="btn btn-ghost btn-sm btn-block" type="button" style="margin-top:8px;" onclick="openModal('privacyModal')">📄 Ver Política de Privacidade</button>
       </div>
     </section>
@@ -878,7 +887,7 @@
       <div id="cuError" class="auth-error"></div>
       <div class="dark-field">
         <label for="cuNome">Nome Completo</label>
-        <input id="cuNome" type="text" placeholder="Nome do funcionário / colaborador" />
+        <input id="cuNome" type="text" placeholder="Ex.: Rhuana, Gustavo ou colaborador" oninput="autoSuggestUserRole(this.value)" />
       </div>
       <div class="dark-field">
         <label for="cuCpf">CPF</label>
@@ -1010,7 +1019,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="ios-adapter.js"></script>
-  <script src="app.js"></script>
+  <script src="ios-adapter.js?v=1.3.0"></script>
+  <script src="app.js?v=1.3.0"></script>
 </body>
 </html>
