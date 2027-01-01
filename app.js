@@ -2,7 +2,8 @@
 (function () {
   'use strict';
 
-  const isAndroid = !!(window.StudNative && typeof window.StudNative.getDashboardStats === 'function');
+  const useCloud = !!(window.StudIosAdapter && window.StudIosAdapter.__cloudEnabled);
+  const isAndroid = !useCloud && !!(window.StudNative && typeof window.StudNative.getDashboardStats === 'function');
   const isIosNative = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.studIos);
   const DEFAULT_RACAS = ['Galo Mura', 'Mura Puro', 'Mura Linhagem Stud GB Gold', 'Mura Nacional'];
 
@@ -2011,7 +2012,7 @@
     // Register Service Worker with active update check (Network-First v1.5.0)
     if (!isAndroid && !isIosNative && 'serviceWorker' in navigator &&
         (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js?v=1.5.0').then((reg) => {
+      navigator.serviceWorker.register('./sw.js?v=1.6.0').then((reg) => {
         _swReg = reg;
         reg.update().catch(() => {});
       }).catch(() => {});

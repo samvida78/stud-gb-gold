@@ -10,8 +10,8 @@
   <meta name="apple-mobile-web-app-title" content="Stud GB Gold" />
   <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=1.5.0" />
-  <link rel="stylesheet" href="desktop-web.css?v=1.5.0" />
+  <link rel="stylesheet" href="styles.css?v=1.6.0" />
+  <link rel="stylesheet" href="desktop-web.css?v=1.6.0" />
 </head>
 <body class="auth-locked">
   <!-- ==================== AUTH GATE (LOGIN / CRIAR CONTA COM CPF) ==================== -->
@@ -646,7 +646,7 @@
 
       <div class="panel">
         <div class="panel-head"><h3 class="panel-title">Sobre o Aplicativo</h3></div>
-        <p class="helper-text" id="aboutPlatformText">Stud GB Gold — Livro de Registro v1.5.0. Auditoria e correção definitiva de upload e exibição de fotos, painel Master de Usuários e Acessos com histórico de logins, Gerentes automáticos (Rhuana e Gustavo), 29 fichas iniciais e atualização instantânea.</p>
+        <p class="helper-text" id="aboutPlatformText">Stud GB Gold — Livro de Registro v1.6.0. Sincronização em nuvem Supabase (PC, Android e iPhone) + modo offline. Auditoria e correção definitiva de upload e exibição de fotos, painel Master de Usuários e Acessos com histórico de logins, Gerentes automáticos (Rhuana e Gustavo), 29 fichas iniciais e atualização instantânea.</p>
         <button class="btn btn-ghost btn-sm btn-block" type="button" style="margin-top:8px;" onclick="openModal('privacyModal')">📄 Ver Política de Privacidade</button>
       </div>
     </section>
@@ -1078,7 +1078,11 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="ios-adapter.js?v=1.5.0"></script>
-  <script src="app.js?v=1.5.0"></script>
+  <script>
+    window.PLANTEL_CLOUD_CONFIG = { url: 'https://wtyagtccbnkyqzxajdns.supabase.co', publishableKey: 'sb_publishable_9IndBmLDIwrd9zqSc6Hs6w_v1uf5vgY', criatorio: 'stud-gb-gold' };
+  </script>
+  <script src="ios-adapter.js?v=1.6.0"></script>
+  <script src="supabase-cloud.js?v=1.6.0"></script>
+  <script src="app.js?v=1.6.0"></script>
 </body>
 </html>

@@ -1,13 +1,14 @@
-const CACHE_NAME = 'stud-gb-gold-site-v1.5.0';
+const CACHE_NAME = 'stud-gb-gold-site-v1.6.0';
 const CORE_ASSETS = [
   './',
   './index.html',
   './landing.css',
   './sistema.html',
-  './desktop-web.css?v=1.5.0',
-  './styles.css?v=1.5.0',
-  './ios-adapter.js?v=1.5.0',
-  './app.js?v=1.5.0',
+  './desktop-web.css?v=1.6.0',
+  './styles.css?v=1.6.0',
+  './ios-adapter.js?v=1.6.0',
+  './supabase-cloud.js?v=1.6.0',
+  './app.js?v=1.6.0',
   './privacidade.html',
   './manifest.webmanifest',
   './img/capa-stud-gb-gold.jpg',
@@ -62,7 +63,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('stud-gb-gold-') && k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
